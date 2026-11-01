@@ -1,0 +1,231 @@
+import { FeatureCollection, Point } from 'geojson'
+import { describe, expect, it } from 'vitest'
+
+import {
+  BandColor,
+  columnPositions,
+  countThresholdsAtOrBelow,
+  edgeAlpha,
+  gridPosition,
+  gridValues,
+  heatmapPixels,
+  linearThresholds,
+  parseColor,
+  pixelsPerCell,
+  renderPixels,
+  rowPositions,
+  stackBands,
+  valueRange,
+} from './heatmapImage.js'
+
+function points(...features: [number, number, number][]): FeatureCollection<Point, { value: number }> {
+  return {
+    type: 'FeatureCollection',
+    features: features.map(([lon, lat, value]) => ({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [lon, lat] },
+      properties: { value },
+    })),
+  }
+}
+
+describe('linearThresholds', () => {
+  it('spaces the thresholds evenly from min, below max, as L.contour does', () => {
+    expect(linearThresholds(0, 10, 5)).toEqual([0, 2, 4, 6, 8])
+  })
+})
+
+describe('countThresholdsAtOrBelow', () => {
+  const thresholds = [1, 2, 4, 8]
+
+  it('counts no threshold for a value below the first one, or for NaN', () => {
+    expect(countThresholdsAtOrBelow(thresholds, 0.5)).toBe(0)
+    expect(countThresholdsAtOrBelow(thresholds, NaN)).toBe(0)
+  })
+
+  it('counts a threshold that equals the value, as the band covers the values at or above it', () => {
+    expect(countThresholdsAtOrBelow(thresholds, 1)).toBe(1)
+    expect(countThresholdsAtOrBelow(thresholds, 4)).toBe(3)
+  })
+
+  it('counts the thresholds of uneven bands, such as the bands of a log scale', () => {
+    expect(countThresholdsAtOrBelow(thresholds, 3)).toBe(2)
+    expect(countThresholdsAtOrBelow(thresholds, 100)).toBe(4)
+  })
+
+  it('gives a value just above a threshold that band, however close the thresholds are', () => {
+    const close = linearThresholds(1e-14, 0.0094, 450)
+    expect(countThresholdsAtOrBelow(close, close[1] + 1e-12)).toBe(2)
+  })
+})
+
+describe('gridValues', () => {
+  it('puts each feature at its row and column, and NaN where the grid has no feature', () => {
+    const values = gridValues({
+      geoJson: points([10, 50, 1], [12, 50, 2], [11, 51, 3], [99, 50, 4]),
+      getProperty: p => p.value,
+      latitudes: [50, 51],
+      longitudes: [10, 11, 12],
+    })
+    expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
+  })
+})
+
+describe('valueRange', () => {
+  it('skips the empty values', () => {
+    expect(valueRange(new Float64Array([NaN, 3, -1, NaN, 2]))).toEqual({ min: -1, max: 3 })
+  })
+
+  it('gives an empty range when every value is empty', () => {
+    const { min, max } = valueRange(new Float64Array([NaN]))
+    expect(max > min).toBe(false)
+  })
+})
+
+describe('pixelsPerCell', () => {
+  it('gives a small grid 4 pixels per cell', () => {
+    expect(pixelsPerCell(129, 111)).toBe(4)
+  })
+
+  it('gives a large grid fewer pixels per cell, but at least 1', () => {
+    expect(pixelsPerCell(401, 100)).toBe(2)
+    expect(pixelsPerCell(3000, 100)).toBe(1)
+  })
+})
+
+describe('gridPosition', () => {
+  it('interpolates between uneven axis points', () => {
+    expect(gridPosition([0, 1, 3], 2)).toBe(1.5)
+  })
+
+  it('clamps a value outside the axis to its ends', () => {
+    expect(gridPosition([0, 1, 3], -5)).toBe(0)
+    expect(gridPosition([0, 1, 3], 5)).toBe(2)
+  })
+})
+
+describe('columnPositions', () => {
+  it('places each pixel column at its middle, evenly in longitude', () => {
+    expect(Array.from(columnPositions([10, 11, 12], 4))).toEqual([0.25, 0.75, 1.25, 1.75])
+  })
+})
+
+describe('rowPositions', () => {
+  it('goes from north to south', () => {
+    const rows = rowPositions([0, 30, 60], 6)
+    expect(rows[0]).toBeGreaterThan(rows[5])
+  })
+
+  it('spaces the rows evenly in Web Mercator, so the middle of the north row is at 49.1°, not 45°', () => {
+    const latitudeOfNorthRow = 30 + (rowPositions([0, 30, 60], 2)[0] - 1) * 30
+    expect(latitudeOfNorthRow).toBeCloseTo(49.1, 1)
+  })
+})
+
+describe('edgeAlpha', () => {
+  it('fades from 0 at a weight of 0.25 to 1 at a weight of 0.75', () => {
+    expect([0, 0.25, 0.5, 0.75, 1].map(edgeAlpha)).toEqual([0, 0, 0.5, 1, 1])
+  })
+})
+
+describe('stackBands', () => {
+  it('blends each band over the bands below it', () => {
+    const bandColor = (threshold: number): BandColor => (threshold === 0 ? [255, 0, 0, 0.5] : [0, 0, 255, 0.5])
+    const colors = stackBands([0, 1], bandColor)
+    expect(Array.from(colors.slice(4, 8))).toEqual([255, 0, 0, 128])
+    expect(Array.from(colors.slice(8, 12))).toEqual([85, 0, 170, 191])
+  })
+
+  it('counts a band without a finite alpha as transparent', () => {
+    expect(Array.from(stackBands([0], () => [255, 0, 0, NaN]).slice(4, 8))).toEqual([0, 0, 0, 0])
+  })
+})
+
+describe('renderPixels', () => {
+  const colors = stackBands([0, 5], threshold => (threshold === 0 ? [255, 0, 0, 1] : [0, 0, 255, 1]))
+  const render = (values: number[]) =>
+    renderPixels({
+      latitudes: [0, 1],
+      longitudes: [0, 1],
+      values: new Float64Array(values),
+      width: 2,
+      height: 2,
+      thresholds: [0, 5],
+      colors,
+    })
+  const pixel = (pixels: Uint8ClampedArray, x: number, y: number) =>
+    Array.from(pixels.slice((y * 2 + x) * 4, (y * 2 + x) * 4 + 4))
+
+  it('colors each pixel by the band of the interpolated value', () => {
+    const pixels = render([0, 0, 10, 10])
+    expect(pixel(pixels, 0, 0), 'the north row is near the values of 10').toEqual([0, 0, 255, 255])
+    expect(pixel(pixels, 0, 1), 'the south row is near the values of 0').toEqual([255, 0, 0, 255])
+  })
+
+  it('fades out the pixels next to an empty grid point', () => {
+    const pixels = render([1, 1, 1, NaN])
+    expect(pixel(pixels, 1, 0)[3], 'the pixel nearest the empty point').toBeGreaterThan(0)
+    expect(pixel(pixels, 1, 0)[3], 'the pixel nearest the empty point').toBeLessThan(255)
+    expect(pixel(pixels, 0, 1)[3], 'the pixel farthest from the empty point').toBe(255)
+  })
+
+  it('hides a pixel far from the only corner with a value', () => {
+    expect(pixel(render([1, NaN, NaN, NaN]), 1, 0)).toEqual([0, 0, 0, 0])
+  })
+
+  it('leaves the pixels below every threshold transparent', () => {
+    expect(Array.from(render([-1, -1, -1, -1]))).toEqual(new Array(16).fill(0))
+  })
+})
+
+describe('heatmapPixels', () => {
+  const options = {
+    geoJson: points([1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10]),
+    getProperty: (p: { value: number }) => p.value,
+    thresholds: 5,
+    bandColor: (threshold: number): BandColor => [threshold * 10, 0, 0, 1],
+    grid: { latitudes: [50, 51, 52, 53, 54], longitudes: [0, 1, 2, 3, 4, 5] },
+  }
+  const redOf = ({ pixels }: { pixels: Uint8ClampedArray }) => pixels.filter((_, k) => k % 4 === 0)
+  const redNorthEastOfTen = ({ pixels, width }: { pixels: Uint8ClampedArray; width: number }) =>
+    pixels[(7 * width + 8) * 4]
+
+  it('spans the grid, from south-west to north-east, at 4 pixels per cell', () => {
+    const image = heatmapPixels(options)!
+    expect(image.bounds).toEqual([
+      [50, 0],
+      [54, 5],
+    ])
+    expect([image.width, image.height]).toEqual([20, 16])
+  })
+
+  it('takes the thresholds from the features only, not from the empty value', () => {
+    const image = heatmapPixels({ ...options, emptyValue: 0 })!
+    expect(Math.max(...redOf(image)), 'the top band is 9, of the thresholds 5 to 9, not 8, of 0 to 8').toBe(90)
+    expect(image.pixels[3], 'the north-west corner is 0, below the first threshold of 5').toBe(0)
+  })
+
+  it('interpolates towards the empty value next to an empty grid point', () => {
+    expect(redNorthEastOfTen(heatmapPixels(options)!), 'without it, only the 10 counts').toBe(90)
+    expect(
+      redNorthEastOfTen(heatmapPixels({ ...options, emptyValue: 0 })!),
+      'with it, the 10 and three 0 give about 7.7',
+    ).toBe(70)
+  })
+
+  it('gives no image for fewer than 2 points on an axis, or for one distinct value', () => {
+    expect(heatmapPixels({ ...options, grid: { ...options.grid, latitudes: [50] } })).toBeNull()
+    expect(heatmapPixels({ ...options, geoJson: points([1, 51, 5], [2, 52, 5]) })).toBeNull()
+  })
+})
+
+describe('parseColor', () => {
+  it('reads rgb() and hex colors', () => {
+    expect(parseColor('rgb(1, 2, 3)')).toEqual([1, 2, 3])
+    expect(parseColor('#0a0B0c')).toEqual([10, 11, 12])
+  })
+
+  it('throws on any other color', () => {
+    expect(() => parseColor('red')).toThrow('Unsupported color: red')
+  })
+})

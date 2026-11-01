@@ -1,0 +1,66 @@
+{
+  "name": "@olecve/leaflet-grid-heatmap",
+  "version": "0.1.0",
+  "description": "Color gridded data on a Leaflet map as stacked bands, as one image per frame",
+  "keywords": [
+    "leaflet",
+    "heatmap",
+    "contour",
+    "grid",
+    "weather"
+  ],
+  "homepage": "https://github.com/olecve/leaflet-grid-heatmap#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/olecve/leaflet-grid-heatmap.git"
+  },
+  "license": "MIT",
+  "author": "Oleg Tsvetkov",
+  "sideEffects": false,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "npm run fmt:check && npm run lint && npm run knip && npm run typecheck && npm run build && npm run test",
+    "fmt": "prettier --write . && sort-package-json",
+    "fmt:check": "prettier --check . && sort-package-json --check",
+    "knip": "knip",
+    "knip:ci": "knip --no-progress --reporter compact",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@types/geojson": "7946.0.16"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@trivago/prettier-plugin-sort-imports": "6.0.2",
+    "@types/leaflet": "1.9.16",
+    "eslint": "10.11.0",
+    "globals": "^17.12.0",
+    "jsdom": "29.0.1",
+    "knip": "6.37.0",
+    "leaflet": "1.9.4",
+    "prettier": "3.9.8",
+    "sort-package-json": "4.0.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.70.0",
+    "vitest": "^3.1.1"
+  },
+  "peerDependencies": {
+    "leaflet": "^1.9.0"
+  }
+}

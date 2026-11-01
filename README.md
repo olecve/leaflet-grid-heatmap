@@ -1,0 +1,61 @@
+# @olecve/leaflet-grid-heatmap
+
+Colors gridded data on a Leaflet map, for example a forecast of wind speed or air pollution. The package draws each
+frame of the grid as one PNG image of stacked color bands.
+
+One image is cheap for the browser to draw. Hundreds of stacked SVG contour polygons are not, and they slow down an
+animation that plays on top of them.
+
+Requires Leaflet 1.9 or later.
+
+## Install
+
+```sh
+npm install @olecve/leaflet-grid-heatmap leaflet
+```
+
+## Example
+
+```js
+import { createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
+import L from 'leaflet'
+
+const map = L.map('map').setView([60, 30], 6)
+const [r, g, b] = parseColor('#ff7f00')
+
+// frame: a GeoJSON FeatureCollection of points, one for each grid point, with a numeric property.
+function showFrame(frame) {
+  const image = createHeatmapImage({
+    geoJson: frame,
+    getProperty: properties => properties.speed,
+    thresholds: 50,
+    bandColor: () => [r, g, b, 0.05],
+  })
+  if (image) L.imageOverlay(image.url, image.bounds, { interactive: false }).addTo(map)
+}
+```
+
+## How the bands work
+
+The thresholds split the range of the values into bands. A pixel takes the color of every band whose threshold is at or
+below its value, stacked from low to high with source-over blending. Many bands at a low alpha give a smooth gradient. A
+few bands at a high alpha give distinct steps. This is the look of stacked contour polygons, as drawn by `L.contour`.
+
+## API
+
+- `createHeatmapImage(options)` builds the image of one frame. It returns `{ url, bounds }`, or `null` when the grid has
+  fewer than two points on an axis. The options are:
+  - `geoJson`: a `FeatureCollection` of points.
+  - `getProperty(properties)`: the value of a feature.
+  - `thresholds`: a count of thresholds, evenly spaced between the minimum and the maximum of the values, or the
+    thresholds in ascending order.
+  - `bandColor(threshold)`: the color of the band, as `[r, g, b, alpha]`, with `r`, `g` and `b` from 0 to 255 and
+    `alpha` from 0 to 1.
+  - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
+  - `emptyValue`: the value of a grid point that has no feature. Without it, such a point is empty, and the image fades
+    out half a cell before it.
+- `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
+
+## License
+
+MIT

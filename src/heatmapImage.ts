@@ -1,0 +1,318 @@
+import { FeatureCollection, Point } from 'geojson'
+import L from 'leaflet'
+
+const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
+const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
+
+export type HeatmapImage = {
+  url: string
+  bounds: L.LatLngBoundsExpression
+}
+
+// The color of one band, as [red, green, blue, alpha], with red, green and blue from 0 to 255 and alpha from 0 to 1.
+export type BandColor = [number, number, number, number]
+
+export type HeatmapOptions<T> = {
+  geoJson: FeatureCollection<Point, T>
+  getProperty: (properties: T) => number
+  /** A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending. */
+  thresholds: number | number[]
+  bandColor: (threshold: number) => BandColor
+  /** Without it, the axes are the coordinates of the features. */
+  grid?: { latitudes: number[]; longitudes: number[] }
+  /**
+   * The value of a grid point that has no feature. Without it, such a point is empty, and the image fades out half a
+   * cell before it. The thresholds come from the features only, not from this value.
+   */
+  emptyValue?: number
+}
+
+type HeatmapPixels = { pixels: Uint8ClampedArray; width: number; height: number; bounds: L.LatLngBoundsExpression }
+
+/**
+ * Colors the grid like the L.contour layers, as one image. One image is cheap for the GPU to draw, unlike hundreds of
+ * stacked contour polygons.
+ */
+export function createHeatmapImage<T>(options: HeatmapOptions<T>): HeatmapImage | null {
+  const image = heatmapPixels(options)
+  if (!image) return null
+  const url = encodePng(image.pixels, image.width, image.height)
+  return url ? { url, bounds: image.bounds } : null
+}
+
+export function heatmapPixels<T>({
+  geoJson,
+  getProperty,
+  thresholds,
+  bandColor,
+  grid,
+  emptyValue,
+}: HeatmapOptions<T>): HeatmapPixels | null {
+  const longitudes = sortedUnique(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
+  const latitudes = sortedUnique(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
+  if (longitudes.length < 2 || latitudes.length < 2) return null
+
+  const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
+  const { min, max } = valueRange(values)
+  if (!(max > min)) return null
+  if (emptyValue !== undefined) fillEmpty(values, emptyValue)
+
+  const bandThresholds = typeof thresholds === 'number' ? linearThresholds(min, max, thresholds) : thresholds
+  const scale = pixelsPerCell(longitudes.length, latitudes.length)
+  const width = (longitudes.length - 1) * scale
+  const height = (latitudes.length - 1) * scale
+  const pixels = renderPixels({
+    latitudes,
+    longitudes,
+    values,
+    width,
+    height,
+    thresholds: bandThresholds,
+    colors: stackBands(bandThresholds, bandColor),
+  })
+  return {
+    pixels,
+    width,
+    height,
+    bounds: [
+      [latitudes[0], longitudes[0]],
+      [latitudes[latitudes.length - 1], longitudes[longitudes.length - 1]],
+    ],
+  }
+}
+
+/** NaN where the grid has no feature. Row i is latitudes[i], and column j is longitudes[j]. */
+export function gridValues<T>({
+  geoJson,
+  getProperty,
+  latitudes,
+  longitudes,
+}: {
+  geoJson: FeatureCollection<Point, T>
+  getProperty: (properties: T) => number
+  latitudes: number[]
+  longitudes: number[]
+}): Float64Array {
+  const columnOf = new Map(longitudes.map((lon, j) => [lon, j]))
+  const rowOf = new Map(latitudes.map((lat, i) => [lat, i]))
+  const values = new Float64Array(latitudes.length * longitudes.length).fill(NaN)
+  for (const feature of geoJson.features) {
+    const [lon, lat] = feature.geometry.coordinates
+    const row = rowOf.get(lat)
+    const column = columnOf.get(lon)
+    if (row !== undefined && column !== undefined) {
+      values[row * longitudes.length + column] = getProperty(feature.properties)
+    }
+  }
+  return values
+}
+
+export function valueRange(values: Float64Array): { min: number; max: number } {
+  let min = Infinity
+  let max = -Infinity
+  for (const value of values) {
+    if (Number.isNaN(value)) continue
+    if (value < min) min = value
+    if (value > max) max = value
+  }
+  return { min, max }
+}
+
+function fillEmpty(values: Float64Array, emptyValue: number): void {
+  for (let k = 0; k < values.length; k++) if (Number.isNaN(values[k])) values[k] = emptyValue
+}
+
+export function pixelsPerCell(columns: number, rows: number): number {
+  return Math.max(1, Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / Math.max(columns - 1, rows - 1))))
+}
+
+/** The fractional grid column of the middle of each pixel column, evenly spaced in longitude. */
+export function columnPositions(longitudes: number[], width: number): Float64Array {
+  const west = longitudes[0]
+  const east = longitudes[longitudes.length - 1]
+  return Float64Array.from({ length: width }, (_, x) =>
+    gridPosition(longitudes, west + ((x + 0.5) / width) * (east - west)),
+  )
+}
+
+/**
+ * The fractional grid row of the middle of each pixel row, from north to south. Leaflet stretches an image linearly in
+ * Web Mercator, so the rows are evenly spaced in Mercator y, not in latitude.
+ */
+export function rowPositions(latitudes: number[], height: number): Float64Array {
+  const northY = mercatorY(latitudes[latitudes.length - 1])
+  const southY = mercatorY(latitudes[0])
+  return Float64Array.from({ length: height }, (_, y) =>
+    gridPosition(latitudes, latitudeOfMercatorY(northY + ((y + 0.5) / height) * (southY - northY))),
+  )
+}
+
+/**
+ * The alpha of a pixel from the weight of the corners of its cell that have a value: 1 at a weight of 0.75 or more, and
+ * 0 at 0.25 or less. So next to an empty grid point, the image fades out around the middle of the cell, about where the
+ * bands of L.contour end. L.contour counts an empty point as 0, so its higher bands end farther from that point.
+ */
+export function edgeAlpha(weight: number): number {
+  return Math.min(1, Math.max(0, 2 * weight - 0.5))
+}
+
+/** RGBA rows from north to south. */
+export function renderPixels({
+  latitudes,
+  longitudes,
+  values,
+  width,
+  height,
+  thresholds,
+  colors,
+}: {
+  latitudes: number[]
+  longitudes: number[]
+  values: Float64Array
+  width: number
+  height: number
+  thresholds: number[]
+  colors: Uint8ClampedArray
+}): Uint8ClampedArray {
+  const pixels = new Uint8ClampedArray(width * height * 4)
+  const columns = longitudes.length
+  const columnOfPixel = columnPositions(longitudes, width)
+  const rowOfPixel = rowPositions(latitudes, height)
+  for (let y = 0; y < height; y++) {
+    const i0 = Math.min(Math.floor(rowOfPixel[y]), latitudes.length - 2)
+    const ti = rowOfPixel[y] - i0
+    for (let x = 0; x < width; x++) {
+      const j0 = Math.min(Math.floor(columnOfPixel[x]), columns - 2)
+      const tj = columnOfPixel[x] - j0
+      const v00 = values[i0 * columns + j0]
+      const v01 = values[i0 * columns + j0 + 1]
+      const v10 = values[(i0 + 1) * columns + j0]
+      const v11 = values[(i0 + 1) * columns + j0 + 1]
+      const w00 = (1 - ti) * (1 - tj)
+      const w01 = (1 - ti) * tj
+      const w10 = ti * (1 - tj)
+      const w11 = ti * tj
+      let validWeight = 0
+      let sum = 0
+      if (!Number.isNaN(v00)) {
+        validWeight += w00
+        sum += v00 * w00
+      }
+      if (!Number.isNaN(v01)) {
+        validWeight += w01
+        sum += v01 * w01
+      }
+      if (!Number.isNaN(v10)) {
+        validWeight += w10
+        sum += v10 * w10
+      }
+      if (!Number.isNaN(v11)) {
+        validWeight += w11
+        sum += v11 * w11
+      }
+      const alpha = edgeAlpha(validWeight)
+      if (alpha === 0) continue
+      const colorOffset = countThresholdsAtOrBelow(thresholds, sum / validWeight) * 4
+      if (colors[colorOffset + 3] === 0) continue
+      const pixel = (y * width + x) * 4
+      pixels[pixel] = colors[colorOffset]
+      pixels[pixel + 1] = colors[colorOffset + 1]
+      pixels[pixel + 2] = colors[colorOffset + 2]
+      pixels[pixel + 3] = colors[colorOffset + 3] * alpha
+    }
+  }
+  return pixels
+}
+
+function encodePng(pixels: Uint8ClampedArray, width: number, height: number): string | null {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  const image = context.createImageData(width, height)
+  image.data.set(pixels)
+  context.putImageData(image, 0, 0)
+  return canvas.toDataURL('image/png')
+}
+
+/** The thresholds of L.contour: d3.range(min, max, (max - min) / count). */
+export function linearThresholds(min: number, max: number, count: number): number[] {
+  const step = (max - min) / count
+  return Array.from({ length: count }, (_, k) => min + k * step).filter(t => t < max)
+}
+
+export function countThresholdsAtOrBelow(thresholds: number[], value: number): number {
+  if (!(value >= thresholds[0])) return 0
+  let low = 0
+  let high = thresholds.length
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (thresholds[middle] <= value) low = middle
+    else high = middle
+  }
+  return high
+}
+
+/**
+ * Entry k is the color of a value at or above the first k thresholds, after source-over blending of those k bands from
+ * low to high, as the stacked polygons of L.contour.
+ */
+export function stackBands(thresholds: number[], bandColor: (threshold: number) => BandColor): Uint8ClampedArray {
+  const colors = new Uint8ClampedArray((thresholds.length + 1) * 4)
+  let alpha = 0
+  let red = 0
+  let green = 0
+  let blue = 0 // premultiplied
+  thresholds.forEach((threshold, k) => {
+    const [r, g, b, a] = bandColor(threshold)
+    const bandAlpha = Number.isFinite(a) ? Math.min(1, Math.max(0, a)) : 0
+    red = r * bandAlpha + red * (1 - bandAlpha)
+    green = g * bandAlpha + green * (1 - bandAlpha)
+    blue = b * bandAlpha + blue * (1 - bandAlpha)
+    alpha = bandAlpha + alpha * (1 - bandAlpha)
+    if (alpha > 0) {
+      colors[(k + 1) * 4] = red / alpha
+      colors[(k + 1) * 4 + 1] = green / alpha
+      colors[(k + 1) * 4 + 2] = blue / alpha
+      colors[(k + 1) * 4 + 3] = alpha * 255
+    }
+  })
+  return colors
+}
+
+export function parseColor(color: string): [number, number, number] {
+  const match = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color)
+  if (match) return [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (/^#[0-9a-f]{6}$/i.test(color)) {
+    return [parseInt(color.slice(1, 3), 16), parseInt(color.slice(3, 5), 16), parseInt(color.slice(5, 7), 16)]
+  }
+  throw new Error(`Unsupported color: ${color}`)
+}
+
+function sortedUnique(numbers: number[]): number[] {
+  return Array.from(new Set(numbers)).sort((a, b) => a - b)
+}
+
+/** The fractional index of `value` in the ascending `axis`, clamped to the axis. */
+export function gridPosition(axis: number[], value: number): number {
+  if (value <= axis[0]) return 0
+  const last = axis.length - 1
+  if (value >= axis[last]) return last
+  let low = 0
+  let high = last
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (axis[middle] <= value) low = middle
+    else high = middle
+  }
+  return low + (value - axis[low]) / (axis[high] - axis[low])
+}
+
+function mercatorY(lat: number): number {
+  return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+}
+
+function latitudeOfMercatorY(y: number): number {
+  return (360 / Math.PI) * Math.atan(Math.exp(y)) - 90
+}
