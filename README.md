@@ -1,7 +1,7 @@
 # @olecve/leaflet-grid-heatmap
 
 Colors gridded data on a Leaflet map, for example a forecast of wind speed or air pollution. The package draws each
-frame of the grid as one PNG image of stacked color bands.
+frame of the grid as one PNG image of stacked color bands, and crossfades from one frame to the next during playback.
 
 One image is cheap for the browser to draw. Hundreds of stacked SVG contour polygons are not, and they slow down an
 animation that plays on top of them.
@@ -14,13 +14,22 @@ Requires Leaflet 1.9 or later.
 npm install @olecve/leaflet-grid-heatmap leaflet
 ```
 
+Import the stylesheet once. It holds the fade transition:
+
+```js
+import '@olecve/leaflet-grid-heatmap/layerFade.css'
+```
+
 ## Example
 
 ```js
-import { createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
+import { createFrameSwitcher, createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
 import L from 'leaflet'
 
+import '@olecve/leaflet-grid-heatmap/layerFade.css'
+
 const map = L.map('map').setView([60, 30], 6)
+const switcher = createFrameSwitcher(map)
 const [r, g, b] = parseColor('#ff7f00')
 
 // frame: a GeoJSON FeatureCollection of points, one for each grid point, with a numeric property.
@@ -31,7 +40,7 @@ function showFrame(frame) {
     thresholds: 50,
     bandColor: () => [r, g, b, 0.05],
   })
-  if (image) L.imageOverlay(image.url, image.bounds, { interactive: false }).addTo(map)
+  switcher.show(image ? L.imageOverlay(image.url, image.bounds, { interactive: false }) : null)
 }
 ```
 
@@ -54,6 +63,8 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
   - `emptyValue`: the value of a grid point that has no feature. Without it, such a point is empty, and the image fades
     out half a cell before it.
+- `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
+  one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License

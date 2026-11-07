@@ -1,7 +1,7 @@
 {
   "name": "@olecve/leaflet-grid-heatmap",
   "version": "0.1.0",
-  "description": "Color gridded data on a Leaflet map as stacked bands, as one image per frame",
+  "description": "Color gridded data on a Leaflet map as stacked bands, as one image per frame, with a crossfade between frames",
   "keywords": [
     "leaflet",
     "heatmap",
@@ -16,18 +16,22 @@
   },
   "license": "MIT",
   "author": "Oleg Tsvetkov",
-  "sideEffects": false,
+  "sideEffects": [
+    "*.css"
+  ],
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./layerFade.css": "./src/layerFade.css"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
-    "dist"
+    "dist",
+    "src/layerFade.css"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

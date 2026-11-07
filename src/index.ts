@@ -5,3 +5,4 @@ export {
   createHeatmapImage,
   parseColor,
 } from './heatmapImage.js'
+export { createFrameSwitcher } from './layerFade.js'
