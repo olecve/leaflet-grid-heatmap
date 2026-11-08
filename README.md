@@ -23,24 +23,28 @@ import '@olecve/leaflet-grid-heatmap/layerFade.css'
 ## Example
 
 ```js
-import { createFrameSwitcher, createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
+import { createFrameCache, createFrameSwitcher, createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
 import L from 'leaflet'
 
 import '@olecve/leaflet-grid-heatmap/layerFade.css'
 
 const map = L.map('map').setView([60, 30], 6)
 const switcher = createFrameSwitcher(map)
+const getOrBuild = createFrameCache()
 const [r, g, b] = parseColor('#ff7f00')
 
 // frame: a GeoJSON FeatureCollection of points, one for each grid point, with a numeric property.
 function showFrame(frame) {
-  const image = createHeatmapImage({
-    geoJson: frame,
-    getProperty: properties => properties.speed,
-    thresholds: 50,
-    bandColor: () => [r, g, b, 0.05],
+  const layer = getOrBuild(frame, 'speed', () => {
+    const image = createHeatmapImage({
+      geoJson: frame,
+      getProperty: properties => properties.speed,
+      thresholds: 50,
+      bandColor: () => [r, g, b, 0.05],
+    })
+    return image ? L.imageOverlay(image.url, image.bounds, { interactive: false }) : null
   })
-  switcher.show(image ? L.imageOverlay(image.url, image.bounds, { interactive: false }) : null)
+  switcher.show(layer)
 }
 ```
 
@@ -65,6 +69,8 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     out half a cell before it.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade.
+- `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
+  forgets it when the frame object is garbage collected.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License
