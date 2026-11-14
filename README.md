@@ -71,6 +71,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
+- `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON
+  `MultiPolygon`s, one for each threshold, for example for an SVG layer on a still map. `values` is row by row, rows
+  from `latitudes`, with `null` for an empty grid point.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License

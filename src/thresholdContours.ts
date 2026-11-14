@@ -1,0 +1,37 @@
+import { contours } from 'd3-contour'
+import { MultiPolygon, Position } from 'geojson'
+
+export type ThresholdContour = MultiPolygon & { value: number }
+
+// d3.contours puts the value of grid index i at coordinate i + 0.5.
+function axisValueAt(axis: number[], coordinate: number): number {
+  const position = Math.min(axis.length - 1, Math.max(0, coordinate - 0.5))
+  const index = Math.min(axis.length - 2, Math.floor(position))
+  return axis[index] + (position - index) * (axis[index + 1] - axis[index])
+}
+
+/**
+ * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point counts as 0, as in
+ * L.contour.
+ */
+export function createThresholdContours({
+  latitudes,
+  longitudes,
+  values,
+  thresholds,
+}: {
+  latitudes: number[]
+  longitudes: number[]
+  values: (number | null)[][]
+  thresholds: number[]
+}): ThresholdContour[] {
+  const bands = contours().size([longitudes.length, latitudes.length]).thresholds(thresholds)(
+    values.flat().map(value => value ?? 0),
+  )
+  const toLonLat = ([x, y]: Position): Position => [axisValueAt(longitudes, x), axisValueAt(latitudes, y)]
+  return bands.map(contour => ({
+    type: 'MultiPolygon',
+    value: contour.value,
+    coordinates: contour.coordinates.map(polygon => polygon.map(ring => ring.map(toLonLat))),
+  }))
+}
