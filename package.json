@@ -35,7 +35,9 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "build:demo": "vite build",
     "check": "npm run fmt:check && npm run lint && npm run knip && npm run typecheck && npm run build && npm run test",
+    "demo": "vite",
     "fmt": "prettier --write . && sort-package-json",
     "fmt:check": "prettier --check . && sort-package-json --check",
     "knip": "knip",
@@ -43,6 +45,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "prepare": "npm run build",
+    "refresh-demo-data": "node scripts/refresh-demo-data.mjs",
     "test": "vitest run",
     "typecheck": "tsc"
   },
@@ -64,6 +67,7 @@
     "sort-package-json": "4.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.70.0",
+    "vite": "^7.3.6",
     "vitest": "^3.1.1"
   },
   "peerDependencies": {

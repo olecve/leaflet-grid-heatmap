@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@olecve/leaflet-grid-heatmap demo</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+
+  <body>
+    <header>
+      <h1>@olecve/leaflet-grid-heatmap</h1>
+      <p class="subtitle">
+        Interactive demo of a Leaflet package that colors gridded data as stacked bands, one image for each frame.
+      </p>
+    </header>
+
+    <div id="mapid"></div>
+
+    <main>
+      <section class="panel">
+        <h2>Playback</h2>
+        <p>
+          PM2.5 over the Po Valley in northern Italy, every 3 hours for 3 days. The Alps and the Apennines close the
+          valley in, and the smog fills it. Colors start at 15 µg/m³, the WHO 24-hour guideline.
+        </p>
+        <div class="controls">
+          <button id="play">Play</button>
+          <button id="step">Next frame</button>
+        </div>
+        <p id="frame" class="readout"></p>
+      </section>
+
+      <section class="panel">
+        <h2>Bands</h2>
+        <p>Many bands at a low alpha give a smooth gradient. A few bands at a high alpha give distinct steps.</p>
+        <div class="controls">
+          <label for="bands">Bands</label>
+          <select id="bands">
+            <option value="12">12, alpha 0.25</option>
+            <option value="150" selected>150, alpha 0.04</option>
+            <option value="450">450, alpha 0.015</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Renderer</h2>
+        <p>
+          Compare the image with the same bands as SVG polygons from <code>createThresholdContours()</code>. Play both,
+          and pan the map.
+        </p>
+        <div class="controls">
+          <label for="renderer">Draw as</label>
+          <select id="renderer">
+            <option value="image" selected>One image</option>
+            <option value="svg">SVG contours</option>
+          </select>
+        </div>
+        <p id="stats" class="readout"></p>
+      </section>
+    </main>
+
+    <script type="module" src="main.ts"></script>
+  </body>
+</html>

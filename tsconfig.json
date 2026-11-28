@@ -8,7 +8,8 @@
     "noUncheckedSideEffectImports": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "resolveJsonModule": true
   },
-  "include": ["src", "*.config.ts"]
+  "include": ["src", "demo", "*.config.ts"]
 }

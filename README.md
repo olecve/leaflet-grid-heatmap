@@ -8,6 +8,17 @@ animation that plays on top of them.
 
 Requires Leaflet 1.9 or later.
 
+## Demo
+
+Run `npm install`, then `npm run demo`. The demo plays 3 days of PM2.5 over the Po Valley in northern Italy, every 3
+hours, and compares the image with SVG contours of the same bands.
+
+The data is a snapshot in `demo/data.json`, from the
+[CAMS European air quality forecast](https://atmosphere.copernicus.eu/) through the
+[Open-Meteo air quality API](https://open-meteo.com/en/docs/air-quality-api), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Run `npm run refresh-demo-data` to replace it with the last 3
+days. It takes about 3 minutes, to stay within the rate limit of the free API.
+
 ## Install
 
 ```sh

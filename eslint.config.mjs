@@ -3,7 +3,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules'] },
+  { ignores: ['dist', 'node_modules', 'site-dist'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -12,7 +12,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['*.config.js', '*.config.mjs', '.prettierrc.mjs'],
+    files: ['*.config.js', '*.config.mjs', '.prettierrc.mjs', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
 )
