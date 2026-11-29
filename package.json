@@ -9,7 +9,7 @@
     "grid",
     "weather"
   ],
-  "homepage": "https://github.com/olecve/leaflet-grid-heatmap#readme",
+  "homepage": "https://olecve.github.io/leaflet-grid-heatmap/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/olecve/leaflet-grid-heatmap.git"

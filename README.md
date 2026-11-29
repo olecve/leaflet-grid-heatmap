@@ -8,6 +8,8 @@ animation that plays on top of them.
 
 Requires Leaflet 1.9 or later.
 
+[Live demo](https://olecve.github.io/leaflet-grid-heatmap/)
+
 ## Demo
 
 Run `npm install`, then `npm run demo`. The demo plays 3 days of PM2.5 over the Po Valley in northern Italy, every 3
