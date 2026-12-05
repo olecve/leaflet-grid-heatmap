@@ -80,13 +80,16 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
   - `emptyValue`: the value of a grid point that has no feature. Without it, such a point is empty, and the image fades
     out half a cell before it.
+  - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
+    image stops at the edges, which shows as a straight line where the values there are high.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON
   `MultiPolygon`s, one for each threshold, for example for an SVG layer on a still map. `values` is row by row, rows
-  from `latitudes`, with `null` for an empty grid point.
+  from `latitudes`, with `null` for an empty grid point. Polygons have no edge fade, so they stop at the edges of the
+  grid.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License

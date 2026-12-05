@@ -6,6 +6,7 @@ import {
   columnPositions,
   countThresholdsAtOrBelow,
   edgeAlpha,
+  edgeFadeAlpha,
   gridPosition,
   gridValues,
   heatmapPixels,
@@ -128,6 +129,19 @@ describe('edgeAlpha', () => {
   })
 })
 
+describe('edgeFadeAlpha', () => {
+  it('rises from 0 at the edge to 1 at the fade width, half way at half the width', () => {
+    expect(edgeFadeAlpha(0, 4)).toBe(0)
+    expect(edgeFadeAlpha(2, 4)).toBe(0.5)
+    expect(edgeFadeAlpha(4, 4)).toBe(1)
+    expect(edgeFadeAlpha(9, 4), 'past the fade width').toBe(1)
+  })
+
+  it('leaves every pixel opaque without a fade width', () => {
+    expect(edgeFadeAlpha(0, 0)).toBe(1)
+  })
+})
+
 describe('stackBands', () => {
   it('blends each band over the bands below it', () => {
     const bandColor = (threshold: number): BandColor => (threshold === 0 ? [255, 0, 0, 0.5] : [0, 0, 255, 0.5])
@@ -171,6 +185,30 @@ describe('renderPixels', () => {
 
   it('hides a pixel far from the only corner with a value', () => {
     expect(pixel(render([1, NaN, NaN, NaN]), 1, 0)).toEqual([0, 0, 0, 0])
+  })
+
+  it('fades the pixels out towards the edges of the grid with an edge fade', () => {
+    const axis = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    const fading = (edgeFade: number) =>
+      renderPixels({
+        latitudes: axis,
+        longitudes: axis,
+        values: new Float64Array(81).fill(10),
+        width: 32,
+        height: 32,
+        thresholds: [0, 5],
+        colors,
+        edgeFade,
+      })
+    const alphaAt = (pixels: Uint8ClampedArray, x: number, y: number) => pixels[(y * 32 + x) * 4 + 3]
+
+    const faded = fading(2)
+    expect(alphaAt(faded, 0, 16), 'the west edge').toBeLessThan(10)
+    expect(alphaAt(faded, 4, 16), 'one cell in, half way through the fade').toBeGreaterThan(100)
+    expect(alphaAt(faded, 4, 16), 'one cell in, half way through the fade').toBeLessThan(200)
+    expect(alphaAt(faded, 16, 16), 'the middle, past the fade').toBe(255)
+    expect(alphaAt(faded, 0, 0), 'the corner fades on both axes').toBeLessThan(alphaAt(faded, 0, 16))
+    expect(alphaAt(fading(0), 0, 16), 'without an edge fade').toBe(255)
   })
 
   it('leaves the pixels below every threshold transparent', () => {

@@ -25,6 +25,11 @@ export type HeatmapOptions<T> = {
    * cell before it. The thresholds come from the features only, not from this value.
    */
   emptyValue?: number
+  /**
+   * The width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the image stops
+   * at the edges, which shows as a straight line where the values there are high.
+   */
+  edgeFade?: number
 }
 
 type HeatmapPixels = { pixels: Uint8ClampedArray; width: number; height: number; bounds: L.LatLngBoundsExpression }
@@ -47,6 +52,7 @@ export function heatmapPixels<T>({
   bandColor,
   grid,
   emptyValue,
+  edgeFade = 0,
 }: HeatmapOptions<T>): HeatmapPixels | null {
   const longitudes = sortedUnique(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
   const latitudes = sortedUnique(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
@@ -69,6 +75,7 @@ export function heatmapPixels<T>({
     height,
     thresholds: bandThresholds,
     colors: stackBands(bandThresholds, bandColor),
+    edgeFade,
   })
   return {
     pixels,
@@ -156,6 +163,17 @@ export function edgeAlpha(weight: number): number {
   return Math.min(1, Math.max(0, 2 * weight - 0.5))
 }
 
+/** The alpha at `cells` grid cells from the edge, rising from 0 at the edge to 1 at `width` cells, without a kink. */
+export function edgeFadeAlpha(cells: number, width: number): number {
+  if (!(width > 0)) return 1
+  const t = Math.min(1, Math.max(0, cells / width))
+  return t * t * (3 - 2 * t)
+}
+
+function edgeFadeAlphas(positions: Float64Array, lastPosition: number, width: number): Float64Array {
+  return positions.map(position => edgeFadeAlpha(Math.min(position, lastPosition - position), width))
+}
+
 /** RGBA rows from north to south. */
 export function renderPixels({
   latitudes,
@@ -165,6 +183,7 @@ export function renderPixels({
   height,
   thresholds,
   colors,
+  edgeFade = 0,
 }: {
   latitudes: number[]
   longitudes: number[]
@@ -173,11 +192,14 @@ export function renderPixels({
   height: number
   thresholds: number[]
   colors: Uint8ClampedArray
+  edgeFade?: number
 }): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4)
   const columns = longitudes.length
   const columnOfPixel = columnPositions(longitudes, width)
   const rowOfPixel = rowPositions(latitudes, height)
+  const columnFade = edgeFadeAlphas(columnOfPixel, columns - 1, edgeFade)
+  const rowFade = edgeFadeAlphas(rowOfPixel, latitudes.length - 1, edgeFade)
   for (let y = 0; y < height; y++) {
     const i0 = Math.min(Math.floor(rowOfPixel[y]), latitudes.length - 2)
     const ti = rowOfPixel[y] - i0
@@ -210,7 +232,7 @@ export function renderPixels({
         validWeight += w11
         sum += v11 * w11
       }
-      const alpha = edgeAlpha(validWeight)
+      const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
       const colorOffset = countThresholdsAtOrBelow(thresholds, sum / validWeight) * 4
       if (colors[colorOffset + 3] === 0) continue

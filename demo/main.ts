@@ -76,6 +76,7 @@ function showImage(frame: number, count: number) {
       bandColor: bandColor(count),
       grid: { latitudes: LATITUDES, longitudes: LONGITUDES },
       emptyValue: 0,
+      edgeFade: 5,
     })
     lastBuildMs = performance.now() - start
     return image ? L.imageOverlay(image.url, image.bounds, { interactive: false }) : null
