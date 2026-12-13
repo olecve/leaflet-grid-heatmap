@@ -7,6 +7,7 @@ import {
   countThresholdsAtOrBelow,
   edgeAlpha,
   edgeFadeAlpha,
+  emptyGridBorder,
   gridPosition,
   gridValues,
   heatmapPixels,
@@ -69,6 +70,15 @@ describe('gridValues', () => {
       longitudes: [10, 11, 12],
     })
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
+  })
+})
+
+describe('emptyGridBorder', () => {
+  it('empties the first row and column and the last two of each', () => {
+    const values = new Float64Array(5 * 4).fill(1)
+    emptyGridBorder(values, 5, 4)
+    const kept = Array.from(values, (value, k) => (Number.isNaN(value) ? null : k))
+    expect(kept.filter(k => k !== null)).toEqual([5, 9])
   })
 })
 
@@ -249,6 +259,20 @@ describe('heatmapPixels', () => {
       redNorthEastOfTen(heatmapPixels({ ...options, emptyValue: 0 })!),
       'with it, the 10 and three 0 give about 7.7',
     ).toBe(70)
+  })
+
+  it('draws the values on the border of the grid, unless the border is emptied', () => {
+    const withBorderValue = {
+      ...options,
+      geoJson: points([0, 51, 20], [1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10]),
+      thresholds: [15],
+    }
+    const alphas = ({ pixels }: { pixels: Uint8ClampedArray }) => pixels.filter((_, k) => k % 4 === 3)
+    expect(Math.max(...alphas(heatmapPixels(withBorderValue)!)), 'the 20 on the west edge is above 15').toBe(255)
+    expect(
+      Math.max(...alphas(heatmapPixels({ ...withBorderValue, emptyBorder: true })!)),
+      'without the 20, every value is below 15',
+    ).toBe(0)
   })
 
   it('gives no image for fewer than 2 points on an axis, or for one distinct value', () => {

@@ -82,6 +82,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     out half a cell before it.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
     image stops at the edges, which shows as a straight line where the values there are high.
+  - `emptyBorder`: when `true`, empties the first row and column of the grid and the last two of each, before the
+    thresholds. Use it to line the image up with contours of a grid whose border was emptied that way. Without it, every
+    grid point counts.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and

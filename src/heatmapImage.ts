@@ -30,6 +30,11 @@ export type HeatmapOptions<T> = {
    * at the edges, which shows as a straight line where the values there are high.
    */
   edgeFade?: number
+  /**
+   * Empties the first row and column of the grid and the last two of each, before the thresholds, so the image lines up
+   * with contours of a grid whose border was emptied that way. Without it, every grid point counts.
+   */
+  emptyBorder?: boolean
 }
 
 type HeatmapPixels = { pixels: Uint8ClampedArray; width: number; height: number; bounds: L.LatLngBoundsExpression }
@@ -53,12 +58,14 @@ export function heatmapPixels<T>({
   grid,
   emptyValue,
   edgeFade = 0,
+  emptyBorder = false,
 }: HeatmapOptions<T>): HeatmapPixels | null {
   const longitudes = sortedUnique(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
   const latitudes = sortedUnique(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
   if (longitudes.length < 2 || latitudes.length < 2) return null
 
   const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
+  if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   const { min, max } = valueRange(values)
   if (!(max > min)) return null
   if (emptyValue !== undefined) fillEmpty(values, emptyValue)
@@ -112,6 +119,14 @@ export function gridValues<T>({
     }
   }
   return values
+}
+
+export function emptyGridBorder(values: Float64Array, rows: number, columns: number): void {
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < columns; j++) {
+      if (i === 0 || i > rows - 3 || j === 0 || j > columns - 3) values[i * columns + j] = NaN
+    }
+  }
 }
 
 export function valueRange(values: Float64Array): { min: number; max: number } {
