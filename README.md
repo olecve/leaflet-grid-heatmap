@@ -42,6 +42,7 @@ import L from 'leaflet'
 import '@olecve/leaflet-grid-heatmap/layerFade.css'
 
 const map = L.map('map').setView([60, 30], 6)
+map.attributionControl.setPrefix(false)
 const switcher = createFrameSwitcher(map)
 const getOrBuild = createFrameCache()
 const [r, g, b] = parseColor('#ff7f00')

@@ -24,6 +24,7 @@ const map = L.map('mapid').fitBounds([
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map)
+map.attributionControl.setPrefix(false)
 map.attributionControl.addAttribution(
   `${VARIABLE}: <a href="https://atmosphere.copernicus.eu/">CAMS</a> via <a href="https://open-meteo.com/">Open-Meteo.com</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>`,
 )
