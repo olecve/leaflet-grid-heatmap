@@ -131,4 +131,36 @@ describe('createThresholdContours', () => {
     expect(descendingSouth).toBeCloseTo(south, 5)
     expect(descendingNorth).toBeCloseTo(north, 5)
   })
+
+  describe('winds exterior rings counterclockwise and holes clockwise, as RFC 7946 asks', () => {
+    const signedArea = (ring: number[][]) =>
+      ring.reduce((sum, [x1, y1], i) => {
+        const [x2, y2] = ring[(i + 1) % ring.length]
+        return sum + x1 * y2 - x2 * y1
+      }, 0) / 2
+    const ringValues = [
+      [0, 0, 0, 0, 0],
+      [0, 5, 5, 5, 0],
+      [0, 5, 0, 5, 0],
+      [0, 5, 5, 5, 0],
+      [0, 0, 0, 0, 0],
+    ]
+    const axis = [0, 1, 2, 3, 4]
+    const reversed = (rows: number[][]) => rows.map(row => [...row].reverse())
+
+    it.each([
+      ['ascending axes', axis, axis, ringValues],
+      ['descending latitudes', [...axis].reverse(), axis, [...ringValues].reverse()],
+      ['descending longitudes', axis, [...axis].reverse(), reversed(ringValues)],
+      ['descending axes', [...axis].reverse(), [...axis].reverse(), reversed([...ringValues].reverse())],
+    ])('with %s', (_, latitudes, longitudes, values) => {
+      const [contour] = createThresholdContours({ latitudes, longitudes, values, thresholds: [1] })
+      const [[exterior, hole]] = contour.coordinates
+      expect(
+        signedArea(exterior),
+        'a tool that follows the rule reads a clockwise exterior as the rest of the world',
+      ).toBeGreaterThan(0)
+      expect(signedArea(hole)).toBeLessThan(0)
+    })
+  })
 })

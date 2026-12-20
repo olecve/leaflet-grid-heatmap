@@ -12,9 +12,14 @@ function axisValueAt(axis: number[], coordinate: number): number {
   return axis[index] + (position - index) * (axis[index + 1] - axis[index])
 }
 
+function ascends(axis: number[]): boolean {
+  return axis[axis.length - 1] > axis[0]
+}
+
 /**
  * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point, null or a value
- * that is not a finite number, counts as 0, as in L.contour.
+ * that is not a finite number, counts as 0, as in L.contour. Exterior rings run counterclockwise and holes clockwise, as
+ * RFC 7946 asks.
  */
 export function createThresholdContours({
   latitudes,
@@ -31,9 +36,12 @@ export function createThresholdContours({
     values.flat().map(value => finiteValue(value) || 0),
   )
   const toLonLat = ([x, y]: Position): Position => [axisValueAt(longitudes, x), axisValueAt(latitudes, y)]
+  // d3.contours counts rows down, as on a screen. Rows that go north, or columns that go west, each mirror its rings.
+  const mirrored = ascends(latitudes) === ascends(longitudes)
+  const toLonLatRing = (ring: Position[]) => (mirrored ? ring.map(toLonLat).reverse() : ring.map(toLonLat))
   return bands.map(contour => ({
     type: 'MultiPolygon',
     value: contour.value,
-    coordinates: contour.coordinates.map(polygon => polygon.map(ring => ring.map(toLonLat))),
+    coordinates: contour.coordinates.map(polygon => polygon.map(toLonLatRing)),
   }))
 }
