@@ -1,7 +1,7 @@
 import { contours } from 'd3-contour'
 import { MultiPolygon, Position } from 'geojson'
 
-import { finiteValue } from './heatmapImage.js'
+import { finiteValue } from './finiteValue.js'
 
 export type ThresholdContour = MultiPolygon & { value: number }
 

@@ -9,7 +9,6 @@ import {
   edgeAlpha,
   edgeFadeAlpha,
   emptyGridBorder,
-  finiteValue,
   gridPosition,
   gridValues,
   heatmapPixels,
@@ -44,17 +43,6 @@ describe('countedThresholds', () => {
 
   it('gives no threshold for a count of 0, also when every value is the same', () => {
     expect([countedThresholds(0, 10, 0), countedThresholds(3, 3, 0)]).toEqual([[], []])
-  })
-})
-
-describe('finiteValue', () => {
-  it('keeps a finite number and reads a numeric string as its number', () => {
-    expect([finiteValue(7.2), finiteValue(-3), finiteValue(' 7.2 '), finiteValue('1e3')]).toEqual([7.2, -3, 7.2, 1000])
-  })
-
-  it('gives NaN for any other value, not the 0 of Number()', () => {
-    const others = [null, undefined, '', '  ', 'abc', true, Infinity, -Infinity, NaN, {}]
-    expect(others.map(finiteValue), 'Number(null), Number("") and Number(false) are 0').toEqual(others.map(() => NaN))
   })
 })
 

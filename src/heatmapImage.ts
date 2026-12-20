@@ -1,6 +1,8 @@
 import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
+import { finiteValue } from './finiteValue.js'
+
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
 
@@ -126,13 +128,6 @@ export function gridValues<T>({
   return values
 }
 
-/** Not Number() alone, which turns null, '' and false into 0. */
-export function finiteValue(value: unknown): number {
-  const number =
-    typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
-  return Number.isFinite(number) ? number : NaN
-}
-
 export function emptyGridBorder(values: Float64Array, rows: number, columns: number): void {
   for (let i = 0; i < rows; i++) {
     for (let j = 0; j < columns; j++) {
@@ -241,38 +236,30 @@ export function renderPixels({
       const w01 = (1 - ti) * tj
       const w10 = ti * (1 - tj)
       const w11 = ti * tj
+      const base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
       let validWeight = 0
-      let sum = 0
-      let low = Infinity
-      let high = -Infinity
+      let offsetSum = 0
       if (!Number.isNaN(v00)) {
         validWeight += w00
-        sum += v00 * w00
-        low = Math.min(low, v00)
-        high = Math.max(high, v00)
+        offsetSum += (v00 - base) * w00
       }
       if (!Number.isNaN(v01)) {
         validWeight += w01
-        sum += v01 * w01
-        low = Math.min(low, v01)
-        high = Math.max(high, v01)
+        offsetSum += (v01 - base) * w01
       }
       if (!Number.isNaN(v10)) {
         validWeight += w10
-        sum += v10 * w10
-        low = Math.min(low, v10)
-        high = Math.max(high, v10)
+        offsetSum += (v10 - base) * w10
       }
       if (!Number.isNaN(v11)) {
         validWeight += w11
-        sum += v11 * w11
-        low = Math.min(low, v11)
-        high = Math.max(high, v11)
+        offsetSum += (v11 - base) * w11
       }
       const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
-      // Rounding can put the blend of equal corners 1 ulp below them, under a threshold that equals them.
-      const value = Math.min(high, Math.max(low, sum / validWeight))
+      // A blend of the values themselves can round 1 ulp below equal corners, under a threshold that equals them. A blend
+      // of their offsets from one corner is exact there.
+      const value = base + offsetSum / validWeight
       const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
       const pixel = (y * width + x) * 4
