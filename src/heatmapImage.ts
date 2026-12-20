@@ -15,8 +15,8 @@ export type BandColor = [number, number, number, number]
 export type HeatmapOptions<T> = {
   geoJson: FeatureCollection<Point, T>
   /**
-   * The value of a feature. A numeric string counts as its number. Any other value that is not a finite number, such as
-   * null, NaN or Infinity, counts as empty.
+   * A numeric string counts as its number. Any other value that is not a finite number, such as null, NaN or Infinity,
+   * counts as empty.
    */
   getProperty: (properties: T) => number | null | undefined
   /**
@@ -33,8 +33,8 @@ export type HeatmapOptions<T> = {
    */
   emptyValue?: number
   /**
-   * The width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the image stops
-   * at the edges, which shows as a straight line where the values there are high.
+   * The width, in grid cells, of the fade towards the edges of the grid. Without it, the image stops in a straight line
+   * at the edges.
    */
   edgeFade?: number
   /**
@@ -46,10 +46,7 @@ export type HeatmapOptions<T> = {
 
 type HeatmapPixels = { pixels: Uint8ClampedArray; width: number; height: number; bounds: L.LatLngBoundsExpression }
 
-/**
- * Colors the grid like the L.contour layers, as one image. One image is cheap for the GPU to draw, unlike hundreds of
- * stacked contour polygons.
- */
+/** One image is cheap for the GPU to draw, unlike hundreds of stacked contour polygons. */
 export function createHeatmapImage<T>(options: HeatmapOptions<T>): HeatmapImage | null {
   const image = heatmapPixels(options)
   if (!image) return null
@@ -102,10 +99,7 @@ export function heatmapPixels<T>({
   }
 }
 
-/**
- * NaN where the grid has no feature, or where the value is not a finite number. Row i is latitudes[i], and column j is
- * longitudes[j].
- */
+/** NaN where the grid has no finite value. Row i is latitudes[i], and column j is longitudes[j]. */
 export function gridValues<T>({
   geoJson,
   getProperty,
@@ -131,7 +125,7 @@ export function gridValues<T>({
   return values
 }
 
-/** A numeric string, such as a value read from CSV, counts as its number. An empty string is not 0, as Number('') is. */
+/** Not Number() alone, which turns null, '' and false into 0. */
 export function finiteValue(value: unknown): number {
   const number =
     typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
@@ -195,7 +189,7 @@ export function edgeAlpha(weight: number): number {
   return Math.min(1, Math.max(0, 2 * weight - 0.5))
 }
 
-/** The alpha at `cells` grid cells from the edge, rising from 0 at the edge to 1 at `width` cells, without a kink. */
+/** A smoothstep, so the fade has no visible start. */
 export function edgeFadeAlpha(cells: number, width: number): number {
   if (!(width > 0)) return 1
   const t = Math.min(1, Math.max(0, cells / width))
@@ -290,7 +284,6 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   return canvas.toDataURL('image/png')
 }
 
-/** A field of one value has no range to spread a count over, so it gets one band, at that value. */
 export function countedThresholds(min: number, max: number, count: number): number[] {
   return max > min ? linearThresholds(min, max, count) : [min]
 }
