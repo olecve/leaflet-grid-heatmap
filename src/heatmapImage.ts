@@ -5,6 +5,7 @@ import { finiteValue } from './finiteValue.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
+export const MAX_LATITUDE = 85.0511287798 // L.Projection.SphericalMercator clamps to it, so Web Mercator stays square.
 
 export type HeatmapImage = {
   url: string
@@ -70,6 +71,7 @@ export function heatmapPixels<T>({
   const longitudes = sortedUnique(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
   const latitudes = sortedUnique(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
   if (longitudes.length < 2 || latitudes.length < 2) return null
+  if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
 
   const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
   if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
@@ -192,8 +194,8 @@ export function edgeFadeAlpha(cells: number, width: number): number {
   return t * t * (3 - 2 * t)
 }
 
-function edgeFadeAlphas(positions: Float64Array, lastPosition: number, width: number): Float64Array {
-  return positions.map(position => edgeFadeAlpha(Math.min(position, lastPosition - position), width))
+function edgeFadeAlphas(positions: Float64Array, first: number, last: number, width: number): Float64Array {
+  return positions.map(position => edgeFadeAlpha(Math.min(position - first, last - position), width))
 }
 
 /** RGBA rows from north to south. */
@@ -220,8 +222,14 @@ export function renderPixels({
   const columns = longitudes.length
   const columnOfPixel = columnPositions(longitudes, width)
   const rowOfPixel = rowPositions(latitudes, height)
-  const columnFade = edgeFadeAlphas(columnOfPixel, columns - 1, edgeFade)
-  const rowFade = edgeFadeAlphas(rowOfPixel, latitudes.length - 1, edgeFade)
+  const columnFade = edgeFadeAlphas(columnOfPixel, 0, columns - 1, edgeFade)
+  // Leaflet cuts the image off at MAX_LATITUDE, so the fade runs to there, not to the grid edge.
+  const rowFade = edgeFadeAlphas(
+    rowOfPixel,
+    gridPosition(latitudes, -MAX_LATITUDE),
+    gridPosition(latitudes, MAX_LATITUDE),
+    edgeFade,
+  )
   for (let y = 0; y < height; y++) {
     const i0 = Math.min(Math.floor(rowOfPixel[y]), latitudes.length - 2)
     const ti = rowOfPixel[y] - i0
@@ -363,7 +371,8 @@ export function gridPosition(axis: number[], value: number): number {
 }
 
 function mercatorY(lat: number): number {
-  return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+  const clamped = Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, lat))
+  return Math.log(Math.tan(Math.PI / 4 + (clamped * Math.PI) / 360))
 }
 
 function latitudeOfMercatorY(y: number): number {
