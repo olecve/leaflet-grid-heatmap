@@ -28,13 +28,13 @@ days. It takes about 3 minutes, to stay within the rate limit of the free API.
 ## Install
 
 ```sh
-npm install @olecve/leaflet-grid-heatmap leaflet
+npm install @olecve/leaflet-grid-heatmap leaflet@^1.9
 ```
 
 With TypeScript, also install the Leaflet types, which the types of this package use:
 
 ```sh
-npm install --save-dev @types/leaflet
+npm install --save-dev @types/leaflet@^1.9
 ```
 
 Import the stylesheet once. It holds the fade transition:
