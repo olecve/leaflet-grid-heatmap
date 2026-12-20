@@ -5,6 +5,7 @@ import { finiteValue } from './finiteValue.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
+const MAX_LATITUDE = 85.0511287798 // L.Projection.SphericalMercator clamps to it, so Web Mercator stays square.
 
 export type HeatmapImage = {
   url: string
@@ -363,7 +364,8 @@ export function gridPosition(axis: number[], value: number): number {
 }
 
 function mercatorY(lat: number): number {
-  return Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+  const clamped = Math.max(-MAX_LATITUDE, Math.min(MAX_LATITUDE, lat))
+  return Math.log(Math.tan(Math.PI / 4 + (clamped * Math.PI) / 360))
 }
 
 function latitudeOfMercatorY(y: number): number {

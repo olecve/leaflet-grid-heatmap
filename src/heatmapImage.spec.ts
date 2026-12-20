@@ -157,6 +157,17 @@ describe('columnPositions', () => {
 })
 
 describe('rowPositions', () => {
+  it('starts the rows at 85.05°, where Leaflet clamps the north edge of the image', () => {
+    const [northRow] = rowPositions([-80, 89.9], 1000)
+    expect(northRow, 'the row at 89.8° would sit where Leaflet draws 82°').toBeCloseTo((85.05 + 80) / 169.9, 2)
+  })
+
+  it('gives distinct rows for a grid that reaches a pole', () => {
+    const rows = Array.from(rowPositions([-90, 0, 90], 8))
+    expect(rows.every(Number.isFinite), 'the Mercator y of 90° is Infinity').toBe(true)
+    expect(new Set(rows).size, 'every row read the south row').toBe(8)
+  })
+
   it('goes from north to south', () => {
     const rows = rowPositions([0, 30, 60], 6)
     expect(rows[0]).toBeGreaterThan(rows[5])
