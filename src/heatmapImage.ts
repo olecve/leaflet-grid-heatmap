@@ -14,9 +14,15 @@ export type BandColor = [number, number, number, number]
 
 export type HeatmapOptions<T> = {
   geoJson: FeatureCollection<Point, T>
-  /** The value of a feature. A value that is not a finite number, such as null, NaN or Infinity, counts as empty. */
-  getProperty: (properties: T) => number
-  /** A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending. */
+  /**
+   * The value of a feature. A numeric string counts as its number. Any other value that is not a finite number, such as
+   * null, NaN or Infinity, counts as empty.
+   */
+  getProperty: (properties: T) => number | null | undefined
+  /**
+   * A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending.
+   * When every value is the same, a count gives one band, at that value.
+   */
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
   /** Without it, the axes are the coordinates of the features. */
@@ -69,10 +75,9 @@ export function heatmapPixels<T>({
   if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   const { min, max } = valueRange(values)
   if (!(max >= min)) return null
-  if (typeof thresholds === 'number' && max === min) return null
   if (emptyValue !== undefined) fillEmpty(values, emptyValue)
 
-  const bandThresholds = typeof thresholds === 'number' ? linearThresholds(min, max, thresholds) : thresholds
+  const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
   const width = (longitudes.length - 1) * scale
   const height = (latitudes.length - 1) * scale
@@ -108,7 +113,7 @@ export function gridValues<T>({
   longitudes,
 }: {
   geoJson: FeatureCollection<Point, T>
-  getProperty: (properties: T) => number
+  getProperty: (properties: T) => number | null | undefined
   latitudes: number[]
   longitudes: number[]
 }): Float64Array {
@@ -120,11 +125,17 @@ export function gridValues<T>({
     const row = rowOf.get(lat)
     const column = columnOf.get(lon)
     if (row !== undefined && column !== undefined) {
-      const value = getProperty(feature.properties)
-      values[row * longitudes.length + column] = Number.isFinite(value) ? value : NaN
+      values[row * longitudes.length + column] = finiteValue(getProperty(feature.properties))
     }
   }
   return values
+}
+
+/** A numeric string, such as a value read from CSV, counts as its number. An empty string is not 0, as Number('') is. */
+export function finiteValue(value: unknown): number {
+  const number =
+    typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
+  return Number.isFinite(number) ? number : NaN
 }
 
 export function emptyGridBorder(values: Float64Array, rows: number, columns: number): void {
@@ -277,6 +288,11 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   image.data.set(pixels)
   context.putImageData(image, 0, 0)
   return canvas.toDataURL('image/png')
+}
+
+/** A field of one value has no range to spread a count over, so it gets one band, at that value. */
+export function countedThresholds(min: number, max: number, count: number): number[] {
+  return max > min ? linearThresholds(min, max, count) : [min]
 }
 
 /** The thresholds of L.contour: d3.range(min, max, (max - min) / count). */
