@@ -9,8 +9,8 @@ frame of the grid as one PNG image of stacked color bands, and crossfades from o
 One image is cheap for the browser to draw. Hundreds of stacked SVG contour polygons are not, and they slow down an
 animation that plays on top of them.
 
-Requires Leaflet 1.9 or later, on the default Web Mercator map (`L.CRS.EPSG3857`). The image rows are spaced for Web
-Mercator, so on another CRS the image is out of place. Like Leaflet, the image stops at 85.05° north and south.
+Requires Leaflet 1.9, on the default Web Mercator map (`L.CRS.EPSG3857`). The image rows are spaced for Web Mercator, so
+on another CRS the image is out of place. Like Leaflet, the image stops at 85.05° north and south.
 
 [Live demo](https://olecve.github.io/leaflet-grid-heatmap/)
 
@@ -28,7 +28,13 @@ days. It takes about 3 minutes, to stay within the rate limit of the free API.
 ## Install
 
 ```sh
-npm install @olecve/leaflet-grid-heatmap leaflet
+npm install @olecve/leaflet-grid-heatmap leaflet@^1.9
+```
+
+With TypeScript, also install the Leaflet types, which the types of this package use:
+
+```sh
+npm install --save-dev @types/leaflet@^1.9
 ```
 
 Import the stylesheet once. It holds the fade transition:
