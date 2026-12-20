@@ -71,6 +71,26 @@ describe('gridValues', () => {
     })
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
   })
+
+  it('empties a value that is not a finite number', () => {
+    const values = gridValues({
+      geoJson: points([10, 50, Infinity], [11, 50, -Infinity], [12, 50, NaN], [13, 50, 0]),
+      getProperty: p => p.value,
+      latitudes: [50],
+      longitudes: [10, 11, 12, 13],
+    })
+    expect(Array.from(values), 'an Infinity would stretch a count of thresholds to nothing').toEqual([NaN, NaN, NaN, 0])
+  })
+
+  it('empties a null value, not counts it as 0', () => {
+    const values = gridValues({
+      geoJson: points([10, 50, 1]),
+      getProperty: () => null as unknown as number,
+      latitudes: [50],
+      longitudes: [10],
+    })
+    expect(Array.from(values)).toEqual([NaN])
+  })
 })
 
 describe('emptyGridBorder', () => {
@@ -275,9 +295,31 @@ describe('heatmapPixels', () => {
     ).toBe(0)
   })
 
-  it('gives no image for fewer than 2 points on an axis, or for one distinct value', () => {
+  it('gives no image for fewer than 2 points on an axis, for no value, or for one distinct value and a count', () => {
     expect(heatmapPixels({ ...options, grid: { ...options.grid, latitudes: [50] } })).toBeNull()
-    expect(heatmapPixels({ ...options, geoJson: points([1, 51, 5], [2, 52, 5]) })).toBeNull()
+    expect(heatmapPixels({ ...options, geoJson: points([1, 51, NaN]), thresholds: [1] })).toBeNull()
+    expect(
+      heatmapPixels({ ...options, geoJson: points([1, 51, 5], [2, 52, 5]) }),
+      'a count of thresholds needs a range of values to spread over',
+    ).toBeNull()
+  })
+
+  it('draws one distinct value with thresholds that are given', () => {
+    const image = heatmapPixels({
+      ...options,
+      geoJson: points([1, 51, 20], [2, 51, 20], [1, 52, 20], [2, 52, 20]),
+      thresholds: [15],
+    })
+    expect(image, 'every value is above 15, so the field has one band').not.toBeNull()
+    expect(Math.max(...image!.pixels.filter((_, k) => k % 4 === 3))).toBe(255)
+  })
+
+  it('keeps a count of thresholds over the finite values when one value is Infinity', () => {
+    const image = heatmapPixels({
+      ...options,
+      geoJson: points([1, 51, 5], [2, 51, Infinity], [1, 52, 9], [2, 52, 10]),
+    })!
+    expect(Math.max(...redOf(image)), 'the thresholds still spread from 5 to 10').toBe(90)
   })
 })
 

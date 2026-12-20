@@ -14,6 +14,7 @@ export type BandColor = [number, number, number, number]
 
 export type HeatmapOptions<T> = {
   geoJson: FeatureCollection<Point, T>
+  /** The value of a feature. A value that is not a finite number, such as null, NaN or Infinity, counts as empty. */
   getProperty: (properties: T) => number
   /** A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending. */
   thresholds: number | number[]
@@ -67,7 +68,8 @@ export function heatmapPixels<T>({
   const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
   if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   const { min, max } = valueRange(values)
-  if (!(max > min)) return null
+  if (!(max >= min)) return null
+  if (typeof thresholds === 'number' && max === min) return null
   if (emptyValue !== undefined) fillEmpty(values, emptyValue)
 
   const bandThresholds = typeof thresholds === 'number' ? linearThresholds(min, max, thresholds) : thresholds
@@ -95,7 +97,10 @@ export function heatmapPixels<T>({
   }
 }
 
-/** NaN where the grid has no feature. Row i is latitudes[i], and column j is longitudes[j]. */
+/**
+ * NaN where the grid has no feature, or where the value is not a finite number. Row i is latitudes[i], and column j is
+ * longitudes[j].
+ */
 export function gridValues<T>({
   geoJson,
   getProperty,
@@ -115,7 +120,8 @@ export function gridValues<T>({
     const row = rowOf.get(lat)
     const column = columnOf.get(lon)
     if (row !== undefined && column !== undefined) {
-      values[row * longitudes.length + column] = getProperty(feature.properties)
+      const value = getProperty(feature.properties)
+      values[row * longitudes.length + column] = Number.isFinite(value) ? value : NaN
     }
   }
   return values

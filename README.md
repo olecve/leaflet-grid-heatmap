@@ -70,10 +70,12 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
 
 ## API
 
-- `createHeatmapImage(options)` builds the image of one frame. It returns `{ url, bounds }`, or `null` when the grid has
-  fewer than two points on an axis. The options are:
+- `createHeatmapImage(options)` builds the image of one frame. It returns `{ url, bounds }`. It returns `null` when the
+  grid has fewer than two points on an axis, when no grid point has a value, when `thresholds` is a count and every
+  value is the same, or when the browser gives no 2D canvas context. The options are:
   - `geoJson`: a `FeatureCollection` of points.
-  - `getProperty(properties)`: the value of a feature.
+  - `getProperty(properties)`: the value of a feature. A value that is not a finite number, such as `null`, `NaN` or
+    `Infinity`, counts as empty.
   - `thresholds`: a count of thresholds, evenly spaced between the minimum and the maximum of the values, or the
     thresholds in ascending order.
   - `bandColor(threshold)`: the color of the band, as `[r, g, b, alpha]`, with `r`, `g` and `b` from 0 to 255 and
