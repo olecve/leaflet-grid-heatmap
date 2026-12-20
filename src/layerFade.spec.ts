@@ -372,4 +372,14 @@ describe('createFrameSwitcher', () => {
 
     expect(first.options.pane, 'the pane of the switcher would become its own pane').toBe('myPane')
   })
+
+  it('gives a removed frame the blend mode it had before', () => {
+    const { switcher, first } = setUp()
+    first.image.style.mixBlendMode = 'multiply'
+
+    switcher.show(asLayer(first))
+    switcher.clear()
+
+    expect(first.image.style.mixBlendMode).toBe('multiply')
+  })
 })

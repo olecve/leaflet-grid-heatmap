@@ -42,20 +42,24 @@ export function createFrameSwitcher(map: L.Map) {
     // A frame removed outside the switcher before the map had a view is still moved, with no remove event to undo it.
     restoreFrames.get(layer)?.()
     const paneBefore = layer.options.pane
+    let blendBefore = ''
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
     const blend = () => {
       layer.off('add', blend)
       // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque
       // frames at 0.5 cover only 75%, so the map goes pale halfway through each fade.
       const element = layer.getElement()
-      if (element) element.style.mixBlendMode = 'plus-lighter'
+      if (!element) return
+      blendBefore = element.style.mixBlendMode
+      element.style.mixBlendMode = 'plus-lighter'
     }
     // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
     const restore = () => {
       restoreFrames.delete(layer)
       layer.off('add', blend)
       layer.off('remove', restore)
-      layer.getElement()?.style.removeProperty('mix-blend-mode')
+      const element = layer.getElement()
+      if (element) element.style.mixBlendMode = blendBefore
       layer.options.pane = paneBefore
     }
     restoreFrames.set(layer, restore)
