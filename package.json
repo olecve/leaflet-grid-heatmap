@@ -34,6 +34,7 @@
     "src/layerFade.css"
   ],
   "scripts": {
+    "prebuild": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc -p tsconfig.build.json",
     "build:demo": "vite build",
     "check": "npm run fmt:check && npm run lint && npm run knip && npm run typecheck && npm run build && npm run test",
@@ -50,7 +51,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@types/geojson": "7946.0.16",
+    "@types/geojson": "^7946.0.16",
     "d3-contour": "^4.0.2"
   },
   "devDependencies": {
@@ -71,6 +72,12 @@
     "vitest": "^3.1.1"
   },
   "peerDependencies": {
+    "@types/leaflet": "^1.9.0",
     "leaflet": "^1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/leaflet": {
+      "optional": true
+    }
   }
 }
