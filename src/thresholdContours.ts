@@ -17,9 +17,8 @@ function ascends(axis: number[]): boolean {
 }
 
 /**
- * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point, null or a value
- * that is not a finite number, counts as 0, as in L.contour. Exterior rings run counterclockwise and holes clockwise, as
- * RFC 7946 asks. Gives no contours for fewer than 2 points on an axis, as the image gives none.
+ * The area at or above each threshold, as L.contour draws it. An empty grid point, null or a value that is not a finite
+ * number, counts as 0, as in L.contour. Exterior rings run counterclockwise and holes clockwise, as RFC 7946 asks.
  */
 export function createThresholdContours({
   latitudes,
