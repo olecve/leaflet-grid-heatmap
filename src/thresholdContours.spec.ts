@@ -93,4 +93,35 @@ describe('createThresholdContours', () => {
     expect(Math.min(...ring.map(([lon]) => lon)), 'the value sits on the west edge of the grid').toBeCloseTo(30)
     expect((Math.min(...ring.map(([, lat]) => lat)) + Math.max(...ring.map(([, lat]) => lat))) / 2).toBeCloseTo(61)
   })
+
+  it('places the contour on uneven axes by the coordinates of the grid points', () => {
+    const [contour] = createThresholdContours({
+      latitudes: [0, 1, 5],
+      longitudes: [0, 1, 5],
+      values: [
+        [0, 0, 0],
+        [0, 5, 0],
+        [0, 0, 0],
+      ],
+      thresholds: [1],
+    })
+    const lons = contour.coordinates[0][0].map(([lon]) => lon)
+    expect(Math.min(...lons), '0.8 of the way from 1 towards 0').toBeCloseTo(0.2)
+    expect(Math.max(...lons), '0.8 of the way from 1 towards 5, a step of 4').toBeCloseTo(4.2)
+  })
+
+  it('places the contour the same for latitudes in descending order, with the rows in the same order', () => {
+    const values = [
+      [0, 0, 0],
+      [0, 5, 0],
+      [0, 9, 0],
+    ]
+    const latitudesOf = (contours: ReturnType<typeof createThresholdContours>) =>
+      contours[0].coordinates[0][0].map(([, lat]) => lat)
+    const ascending = latitudesOf(contoursOf(values, [1]))
+    const descending = latitudesOf(
+      createThresholdContours({ latitudes: [62, 61, 60], longitudes, values: [...values].reverse(), thresholds: [1] }),
+    )
+    expect([Math.min(...descending), Math.max(...descending)]).toEqual([Math.min(...ascending), Math.max(...ascending)])
+  })
 })
