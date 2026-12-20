@@ -5,7 +5,14 @@ import { FADE_MS, FADING_FRAME_CLASS, createFrameSwitcher } from './layerFade.js
 
 function createMap() {
   const layers = new Set<L.Layer>()
+  const panes = new Map<string, HTMLElement>()
   return {
+    panes,
+    createPane: vi.fn((name: string) => {
+      const pane = document.createElement('div')
+      panes.set(name, pane)
+      return pane
+    }),
     hasLayer: vi.fn((layer: L.Layer) => layers.has(layer)),
     addLayer: vi.fn((layer: L.Layer) => layers.add(layer)),
     removeLayer: vi.fn((layer: L.Layer) => layers.delete(layer)),
@@ -15,6 +22,7 @@ function createMap() {
 function createLayer() {
   const element = document.createElement('img')
   const layer = {
+    options: {} as L.ImageOverlayOptions,
     opacity: 1,
     fadingWhenOpacitySet: [] as boolean[],
     setOpacity: vi.fn((opacity: number) => {
@@ -198,5 +206,37 @@ describe('createFrameSwitcher', () => {
     vi.advanceTimersByTime(0)
 
     expect(map.hasLayer(asLayer(first)), 'the setting is read at each step, not once at page load').toBe(false)
+  })
+
+  it('adds the frames up in an isolated pane of its own, so a crossfade does not go pale', () => {
+    const { map, switcher, first, second } = setUp()
+
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+
+    const [[paneName, pane]] = map.panes
+    expect(pane.style.isolation, 'the frames would add up with the layers below the pane').toBe('isolate')
+    for (const layer of [first, second]) {
+      expect(layer.options.pane).toBe(paneName)
+      expect(layer.getElement().style.mixBlendMode).toBe('plus-lighter')
+    }
+  })
+
+  it('gives each switcher a pane of its own', () => {
+    const map = createMap()
+    createFrameSwitcher(asMap(map))
+    createFrameSwitcher(asMap(map))
+    expect(map.panes.size).toBe(2)
+  })
+
+  it('removes the frames still fading out when a frame shows at once after an empty one', () => {
+    const { map, switcher, first, second } = setUp()
+
+    switcher.show(asLayer(first))
+    switcher.show(null)
+    switcher.show(asLayer(second))
+
+    expect(map.hasLayer(asLayer(first)), 'added up with the new frame, it would make the map too bright').toBe(false)
+    expect(map.hasLayer(asLayer(second))).toBe(true)
   })
 })

@@ -13,13 +13,34 @@ function flushPendingStyles(element: HTMLElement) {
   void getComputedStyle(element).opacity
 }
 
+let switcherCount = 0
+
 /**
- * The first frame, and any frame after an empty one, show at once. clear() removes every frame of this switcher at
+ * The frames go into a pane of their own, above the overlay pane. The first frame, and any frame after an empty one, show at once. clear() removes every frame of this switcher at
  * once, the ones that still fade out too.
  */
 export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   const pendingRemovals = new Map<L.ImageOverlay, ReturnType<typeof setTimeout>>()
+  const paneName = `grid-heatmap-frames-${++switcherCount}`
+  // The frames blend only with each other here, not with the layers below the pane.
+  map.createPane(paneName).style.isolation = 'isolate'
+
+  function addFrame(layer: L.ImageOverlay) {
+    layer.options.pane = paneName
+    layer.addTo(map)
+    // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque frames
+    // at 0.5 cover only 75%, so the map goes pale halfway through each fade.
+    const element = layer.getElement()
+    if (element) element.style.mixBlendMode = 'plus-lighter'
+  }
+
+  function removeFadingFrames() {
+    for (const layer of pendingRemovals.keys()) {
+      cancelPendingRemoval(layer)
+      map.removeLayer(layer)
+    }
+  }
 
   function cancelPendingRemoval(layer: L.ImageOverlay) {
     clearTimeout(pendingRemovals.get(layer))
@@ -30,7 +51,7 @@ export function createFrameSwitcher(map: L.Map) {
     cancelPendingRemoval(layer)
     if (!map.hasLayer(layer)) {
       layer.setOpacity(0)
-      layer.addTo(map)
+      addFrame(layer)
     }
     const element = layer.getElement()
     if (element) {
@@ -56,6 +77,8 @@ export function createFrameSwitcher(map: L.Map) {
 
   function showAtOnce(layer: L.ImageOverlay) {
     cancelPendingRemoval(layer)
+    // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
+    removeFadingFrames()
     const element = layer.getElement()
     const onMap = map.hasLayer(layer)
     if (element && onMap) {
@@ -64,7 +87,7 @@ export function createFrameSwitcher(map: L.Map) {
     }
     layer.setOpacity(1)
     if (element && onMap) flushPendingStyles(element)
-    if (!onMap) layer.addTo(map)
+    if (!onMap) addFrame(layer)
     layer.getElement()?.classList.add(FADING_FRAME_CLASS)
   }
 
@@ -82,10 +105,7 @@ export function createFrameSwitcher(map: L.Map) {
       shown = layer
     },
     clear() {
-      for (const layer of pendingRemovals.keys()) {
-        cancelPendingRemoval(layer)
-        map.removeLayer(layer)
-      }
+      removeFadingFrames()
       if (shown) map.removeLayer(shown)
       shown = null
     },
