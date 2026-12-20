@@ -232,6 +232,9 @@ export function renderPixels({
   edgeFade?: number
 }): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4)
+  // A pixel at full alpha takes the four bytes of its band color as they are, so it can copy them in one write.
+  const pixelWords = new Uint32Array(pixels.buffer)
+  const colorWords = new Uint32Array(Uint8ClampedArray.from(colors).buffer)
   const columns = longitudes.length
   const columnOfPixel = columnPositions(longitudes, width)
   const rowOfPixel = rowPositions(latitudes, height)
@@ -243,12 +246,18 @@ export function renderPixels({
     gridPosition(latitudes, MAX_LATITUDE),
     edgeFade,
   )
+  const columnOfCell = new Int32Array(width)
+  const columnWeight = new Float64Array(width)
+  for (let x = 0; x < width; x++) {
+    columnOfCell[x] = Math.min(Math.floor(columnOfPixel[x]), columns - 2)
+    columnWeight[x] = columnOfPixel[x] - columnOfCell[x]
+  }
   for (let y = 0; y < height; y++) {
     const i0 = Math.min(Math.floor(rowOfPixel[y]), latitudes.length - 2)
     const ti = rowOfPixel[y] - i0
     for (let x = 0; x < width; x++) {
-      const j0 = Math.min(Math.floor(columnOfPixel[x]), columns - 2)
-      const tj = columnOfPixel[x] - j0
+      const j0 = columnOfCell[x]
+      const tj = columnWeight[x]
       const v00 = values[i0 * columns + j0]
       const v01 = values[i0 * columns + j0 + 1]
       const v10 = values[(i0 + 1) * columns + j0]
@@ -257,24 +266,34 @@ export function renderPixels({
       const w01 = (1 - ti) * tj
       const w10 = ti * (1 - tj)
       const w11 = ti * tj
-      const base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
-      let validWeight = 0
-      let offsetSum = 0
-      if (!Number.isNaN(v00)) {
-        validWeight += w00
-        offsetSum += (v00 - base) * w00
-      }
-      if (!Number.isNaN(v01)) {
-        validWeight += w01
-        offsetSum += (v01 - base) * w01
-      }
-      if (!Number.isNaN(v10)) {
-        validWeight += w10
-        offsetSum += (v10 - base) * w10
-      }
-      if (!Number.isNaN(v11)) {
-        validWeight += w11
-        offsetSum += (v11 - base) * w11
+      let base: number
+      let validWeight: number
+      let offsetSum: number
+      // NaN in any corner makes the sum NaN, so one check finds the common cell with four values.
+      if (!Number.isNaN(v00 + v01 + v10 + v11)) {
+        base = v00
+        validWeight = w00 + w01 + w10 + w11
+        offsetSum = (v01 - v00) * w01 + (v10 - v00) * w10 + (v11 - v00) * w11
+      } else {
+        base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
+        validWeight = 0
+        offsetSum = 0
+        if (!Number.isNaN(v00)) {
+          validWeight += w00
+          offsetSum += (v00 - base) * w00
+        }
+        if (!Number.isNaN(v01)) {
+          validWeight += w01
+          offsetSum += (v01 - base) * w01
+        }
+        if (!Number.isNaN(v10)) {
+          validWeight += w10
+          offsetSum += (v10 - base) * w10
+        }
+        if (!Number.isNaN(v11)) {
+          validWeight += w11
+          offsetSum += (v11 - base) * w11
+        }
       }
       const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
@@ -283,6 +302,10 @@ export function renderPixels({
       const value = base + offsetSum / validWeight
       const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
+      if (alpha === 1) {
+        pixelWords[y * width + x] = colorWords[colorOffset >> 2]
+        continue
+      }
       const pixel = (y * width + x) * 4
       pixels[pixel] = colors[colorOffset]
       pixels[pixel + 1] = colors[colorOffset + 1]

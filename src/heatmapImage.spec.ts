@@ -393,6 +393,21 @@ describe('renderPixels', () => {
     expect(alphaAt(200)).toBe(255)
   })
 
+  it('takes colors that are a view at any offset of a larger buffer', () => {
+    const shifted = new Uint8ClampedArray(colors.length + 1)
+    shifted.set(colors, 1)
+    const pixels = renderPixels({
+      latitudes: [0, 1],
+      longitudes: [0, 1],
+      values: new Float64Array([10, 10, 10, 10]),
+      width: 2,
+      height: 2,
+      thresholds: [0, 5],
+      colors: shifted.subarray(1),
+    })
+    expect(pixel(pixels, 0, 0), 'a view at an odd offset has no 4-byte words of its own').toEqual([0, 0, 255, 255])
+  })
+
   it('leaves the pixels below every threshold transparent', () => {
     expect(Array.from(render([-1, -1, -1, -1]))).toEqual(new Array(16).fill(0))
   })
