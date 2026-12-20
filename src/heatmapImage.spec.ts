@@ -589,7 +589,7 @@ describe('parseColor', () => {
 
 describe('createHeatmapImage', () => {
   const options = {
-    geoJson: points([1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10]),
+    geoJson: points([1, 51, 5], [2, 51, 6], [3, 51, 7], [1, 52, 9], [2, 52, 10], [3, 52, 11]),
     getProperty: (p: { value: number }) => p.value,
     thresholds: 5,
     bandColor: (threshold: number): BandColor => [threshold * 10, 0, 0, 1],
@@ -601,11 +601,13 @@ describe('createHeatmapImage', () => {
 
   it('encodes the pixels as a PNG data URL over the bounds of the grid', () => {
     const putImageData = vi.fn()
-    const context = {
-      createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
-      putImageData,
-    }
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    const createImageData = vi.fn((width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+    }))
+    const context = { createImageData, putImageData }
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(context as unknown as CanvasRenderingContext2D)
     const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA')
 
     const image = createHeatmapImage(options)
@@ -615,11 +617,17 @@ describe('createHeatmapImage', () => {
     expect(putImageData.mock.calls[0][0].data, 'the canvas gets the pixels of the image').toEqual(
       heatmapPixels(options)!.pixels,
     )
+    const { width, height } = heatmapPixels(options)!
+    const canvas = getContext.mock.contexts[0] as HTMLCanvasElement
+    expect([width, height], 'a grid of 3 by 2 points gives an image wider than high').toEqual([8, 4])
+    expect([canvas.width, canvas.height], 'swapped, the image would be drawn on its side').toEqual([width, height])
+    expect(createImageData).toHaveBeenCalledWith(width, height)
   })
 
   it('gives no image when the browser gives no 2D canvas context', () => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     expect(createHeatmapImage(options)).toBeNull()
+    expect(getContext, 'the null comes from the missing context, not from an earlier exit').toHaveBeenCalledWith('2d')
   })
 
   it('gives no image, and draws no canvas, when the grid gives no pixels', () => {

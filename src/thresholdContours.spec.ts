@@ -115,13 +115,20 @@ describe('createThresholdContours', () => {
       [0, 0, 0],
       [0, 5, 0],
       [0, 9, 0],
+      [0, 0, 0],
     ]
-    const latitudesOf = (contours: ReturnType<typeof createThresholdContours>) =>
-      contours[0].coordinates[0][0].map(([, lat]) => lat)
-    const ascending = latitudesOf(contoursOf(values, [1]))
-    const descending = latitudesOf(
-      createThresholdContours({ latitudes: [62, 61, 60], longitudes, values: [...values].reverse(), thresholds: [1] }),
-    )
-    expect([Math.min(...descending), Math.max(...descending)]).toEqual([Math.min(...ascending), Math.max(...ascending)])
+    const latitudeRange = (latitudes: number[], rows: number[][]) => {
+      const [contour] = createThresholdContours({ latitudes, longitudes, values: rows, thresholds: [1] })
+      const lats = contour.coordinates[0][0].map(([, lat]) => lat)
+      return [Math.min(...lats), Math.max(...lats)]
+    }
+    const [south, north] = latitudeRange([60, 61, 62, 63], values)
+    const [descendingSouth, descendingNorth] = latitudeRange([63, 62, 61, 60], [...values].reverse())
+    expect([south, north], 'both edges lie between grid points, not on the edge rows').toEqual([
+      expect.closeTo(60.2, 5),
+      expect.closeTo(62 + 8 / 9, 5),
+    ])
+    expect(descendingSouth).toBeCloseTo(south, 5)
+    expect(descendingNorth).toBeCloseTo(north, 5)
   })
 })
