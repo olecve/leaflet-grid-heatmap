@@ -1,5 +1,8 @@
 # @olecve/leaflet-grid-heatmap
 
+[![CI](https://github.com/olecve/leaflet-grid-heatmap/actions/workflows/ci.yml/badge.svg)](https://github.com/olecve/leaflet-grid-heatmap/actions/workflows/ci.yml)
+[![Deploy demo](https://github.com/olecve/leaflet-grid-heatmap/actions/workflows/deploy-demo.yml/badge.svg)](https://github.com/olecve/leaflet-grid-heatmap/actions/workflows/deploy-demo.yml)
+
 Colors gridded data on a Leaflet map, for example a forecast of wind speed or air pollution. The package draws each
 frame of the grid as one PNG image of stacked color bands, and crossfades from one frame to the next during playback.
 
