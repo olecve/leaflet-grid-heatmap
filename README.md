@@ -81,7 +81,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     thresholds in ascending order. When every value is the same, a count gives one band, at that value.
   - `bandColor(threshold)`: the color of the band, as `[r, g, b, alpha]`, with `r`, `g` and `b` from 0 to 255 and
     `alpha` from 0 to 1.
-  - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
+  - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features. A
+    coordinate within 1% of the largest grid step of a grid point is on that point, so float noise or rounded
+    coordinates add no rows.
   - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
     it, such a point stays empty, and the image fades out half a cell before it.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the

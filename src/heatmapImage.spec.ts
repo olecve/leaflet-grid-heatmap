@@ -89,6 +89,16 @@ describe('gridValues', () => {
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
   })
 
+  it('puts a feature within 1% of a step of a grid point on that point', () => {
+    const values = gridValues({
+      geoJson: points([10.0000001, 50, 1], [11.004, 50, 2], [11.5, 50, 3]),
+      getProperty: p => p.value,
+      latitudes: [50],
+      longitudes: [10, 11, 12],
+    })
+    expect(Array.from(values), 'the feature at 11.5 is between two grid points').toEqual([1, 2, NaN])
+  })
+
   it('empties a value that is not a finite number', () => {
     const values = gridValues({
       geoJson: points([10, 50, Infinity], [11, 50, -Infinity], [12, 50, NaN], [13, 50, 0]),
@@ -325,6 +335,15 @@ describe('heatmapPixels', () => {
   const redOf = ({ pixels }: { pixels: Uint8ClampedArray }) => pixels.filter((_, k) => k % 4 === 0)
   const redNorthEastOfTen = ({ pixels, width }: { pixels: Uint8ClampedArray; width: number }) =>
     pixels[(7 * width + 8) * 4]
+
+  it('adds no row for a coordinate with float noise, without a grid', () => {
+    const withoutGrid = { ...options, grid: undefined }
+    const noisy = heatmapPixels({
+      ...withoutGrid,
+      geoJson: points([1, 51, 5], [2, 51.0000000001, 6], [1, 52, 9], [2, 52, 10]),
+    })!
+    expect(noisy.height, 'one cell of 4 pixels between 51 and 52, not a third row').toBe(4)
+  })
 
   it('spans the grid, from south-west to north-east, at 4 pixels per cell', () => {
     const image = heatmapPixels(options)!

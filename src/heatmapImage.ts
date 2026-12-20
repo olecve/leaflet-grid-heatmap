@@ -2,6 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
 import { finiteValue } from './finiteValue.js'
+import { axisOfCoordinates, nearestIndex, snapTolerance, sortedUnique } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
@@ -28,7 +29,10 @@ export type HeatmapOptions<T> = {
    */
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
-  /** Without it, the axes are the coordinates of the features. */
+  /**
+   * Without it, the axes are the coordinates of the features. A coordinate within 1% of the largest grid step of a grid
+   * point is on that point.
+   */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
    * The value of an empty grid point: one with no feature, or with a value that getProperty gives as empty. Without it,
@@ -68,8 +72,12 @@ export function heatmapPixels<T>({
   edgeFade = 0,
   emptyBorder = false,
 }: HeatmapOptions<T>): HeatmapPixels | null {
-  const longitudes = sortedUnique(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
-  const latitudes = sortedUnique(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
+  const longitudes = grid
+    ? sortedUnique(grid.longitudes)
+    : axisOfCoordinates(geoJson.features.map(f => f.geometry.coordinates[0]))
+  const latitudes = grid
+    ? sortedUnique(grid.latitudes)
+    : axisOfCoordinates(geoJson.features.map(f => f.geometry.coordinates[1]))
   if (longitudes.length < 2 || latitudes.length < 2) return null
   if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
 
@@ -116,13 +124,13 @@ export function gridValues<T>({
   latitudes: number[]
   longitudes: number[]
 }): Float64Array {
-  const columnOf = new Map(longitudes.map((lon, j) => [lon, j]))
-  const rowOf = new Map(latitudes.map((lat, i) => [lat, i]))
+  const columnTolerance = snapTolerance(longitudes)
+  const rowTolerance = snapTolerance(latitudes)
   const values = new Float64Array(latitudes.length * longitudes.length).fill(NaN)
   for (const feature of geoJson.features) {
     const [lon, lat] = feature.geometry.coordinates
-    const row = rowOf.get(lat)
-    const column = columnOf.get(lon)
+    const row = nearestIndex(latitudes, lat, rowTolerance)
+    const column = nearestIndex(longitudes, lon, columnTolerance)
     if (row !== undefined && column !== undefined) {
       values[row * longitudes.length + column] = finiteValue(getProperty(feature.properties))
     }
@@ -349,10 +357,6 @@ export function parseColor(color: string): [number, number, number] {
     return [parseInt(color.slice(1, 3), 16), parseInt(color.slice(3, 5), 16), parseInt(color.slice(5, 7), 16)]
   }
   throw new Error(`Unsupported color: ${color}`)
-}
-
-function sortedUnique(numbers: number[]): number[] {
-  return Array.from(new Set(numbers)).sort((a, b) => a - b)
 }
 
 /** The fractional index of `value` in the ascending `axis`, clamped to the axis. */
