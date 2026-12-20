@@ -1,6 +1,8 @@
 import { contours } from 'd3-contour'
 import { MultiPolygon, Position } from 'geojson'
 
+import { finiteValue } from './finiteValue.js'
+
 export type ThresholdContour = MultiPolygon & { value: number }
 
 // d3.contours puts the value of grid index i at coordinate i + 0.5.
@@ -11,8 +13,8 @@ function axisValueAt(axis: number[], coordinate: number): number {
 }
 
 /**
- * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point counts as 0, as in
- * L.contour.
+ * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point, null or a value
+ * that is not a finite number, counts as 0, as in L.contour.
  */
 export function createThresholdContours({
   latitudes,
@@ -26,7 +28,7 @@ export function createThresholdContours({
   thresholds: number[]
 }): ThresholdContour[] {
   const bands = contours().size([longitudes.length, latitudes.length]).thresholds(thresholds)(
-    values.flat().map(value => value ?? 0),
+    values.flat().map(value => finiteValue(value) || 0),
   )
   const toLonLat = ([x, y]: Position): Position => [axisValueAt(longitudes, x), axisValueAt(latitudes, y)]
   return bands.map(contour => ({

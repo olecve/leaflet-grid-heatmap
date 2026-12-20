@@ -1,6 +1,8 @@
 import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
+import { finiteValue } from './finiteValue.js'
+
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
 
@@ -14,20 +16,28 @@ export type BandColor = [number, number, number, number]
 
 export type HeatmapOptions<T> = {
   geoJson: FeatureCollection<Point, T>
-  getProperty: (properties: T) => number
-  /** A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending. */
+  /**
+   * A numeric string counts as its number. Any other value that is not a finite number, such as null, NaN or Infinity,
+   * counts as empty.
+   */
+  getProperty: (properties: T) => number | string | null | undefined
+  /**
+   * A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending.
+   * When every value is the same, a count gives one band, at that value.
+   */
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
   /** Without it, the axes are the coordinates of the features. */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
-   * The value of a grid point that has no feature. Without it, such a point is empty, and the image fades out half a
-   * cell before it. The thresholds come from the features only, not from this value.
+   * The value of an empty grid point: one with no feature, or with a value that getProperty gives as empty. Without it,
+   * such a point stays empty, and the image fades out half a cell before it. The thresholds come from the features
+   * only, not from this value.
    */
   emptyValue?: number
   /**
-   * The width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the image stops
-   * at the edges, which shows as a straight line where the values there are high.
+   * The width, in grid cells, of the fade towards the edges of the grid. Without it, the image stops in a straight line
+   * at the edges.
    */
   edgeFade?: number
   /**
@@ -39,10 +49,7 @@ export type HeatmapOptions<T> = {
 
 type HeatmapPixels = { pixels: Uint8ClampedArray; width: number; height: number; bounds: L.LatLngBoundsExpression }
 
-/**
- * Colors the grid like the L.contour layers, as one image. One image is cheap for the GPU to draw, unlike hundreds of
- * stacked contour polygons.
- */
+/** One image is cheap for the GPU to draw, unlike hundreds of stacked contour polygons. */
 export function createHeatmapImage<T>(options: HeatmapOptions<T>): HeatmapImage | null {
   const image = heatmapPixels(options)
   if (!image) return null
@@ -67,10 +74,10 @@ export function heatmapPixels<T>({
   const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
   if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   const { min, max } = valueRange(values)
-  if (!(max > min)) return null
+  if (!(max >= min)) return null
   if (emptyValue !== undefined) fillEmpty(values, emptyValue)
 
-  const bandThresholds = typeof thresholds === 'number' ? linearThresholds(min, max, thresholds) : thresholds
+  const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
   const width = (longitudes.length - 1) * scale
   const height = (latitudes.length - 1) * scale
@@ -95,7 +102,7 @@ export function heatmapPixels<T>({
   }
 }
 
-/** NaN where the grid has no feature. Row i is latitudes[i], and column j is longitudes[j]. */
+/** NaN where the grid has no finite value. Row i is latitudes[i], and column j is longitudes[j]. */
 export function gridValues<T>({
   geoJson,
   getProperty,
@@ -103,7 +110,7 @@ export function gridValues<T>({
   longitudes,
 }: {
   geoJson: FeatureCollection<Point, T>
-  getProperty: (properties: T) => number
+  getProperty: (properties: T) => number | string | null | undefined
   latitudes: number[]
   longitudes: number[]
 }): Float64Array {
@@ -115,7 +122,7 @@ export function gridValues<T>({
     const row = rowOf.get(lat)
     const column = columnOf.get(lon)
     if (row !== undefined && column !== undefined) {
-      values[row * longitudes.length + column] = getProperty(feature.properties)
+      values[row * longitudes.length + column] = finiteValue(getProperty(feature.properties))
     }
   }
   return values
@@ -178,7 +185,7 @@ export function edgeAlpha(weight: number): number {
   return Math.min(1, Math.max(0, 2 * weight - 0.5))
 }
 
-/** The alpha at `cells` grid cells from the edge, rising from 0 at the edge to 1 at `width` cells, without a kink. */
+/** A smoothstep, so the fade has no visible start. */
 export function edgeFadeAlpha(cells: number, width: number): number {
   if (!(width > 0)) return 1
   const t = Math.min(1, Math.max(0, cells / width))
@@ -229,27 +236,31 @@ export function renderPixels({
       const w01 = (1 - ti) * tj
       const w10 = ti * (1 - tj)
       const w11 = ti * tj
+      const base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
       let validWeight = 0
-      let sum = 0
+      let offsetSum = 0
       if (!Number.isNaN(v00)) {
         validWeight += w00
-        sum += v00 * w00
+        offsetSum += (v00 - base) * w00
       }
       if (!Number.isNaN(v01)) {
         validWeight += w01
-        sum += v01 * w01
+        offsetSum += (v01 - base) * w01
       }
       if (!Number.isNaN(v10)) {
         validWeight += w10
-        sum += v10 * w10
+        offsetSum += (v10 - base) * w10
       }
       if (!Number.isNaN(v11)) {
         validWeight += w11
-        sum += v11 * w11
+        offsetSum += (v11 - base) * w11
       }
       const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
-      const colorOffset = countThresholdsAtOrBelow(thresholds, sum / validWeight) * 4
+      // A blend of the values themselves can round 1 ulp below equal corners, under a threshold that equals them. A blend
+      // of their offsets from one corner is exact there.
+      const value = base + offsetSum / validWeight
+      const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
       const pixel = (y * width + x) * 4
       pixels[pixel] = colors[colorOffset]
@@ -271,6 +282,11 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   image.data.set(pixels)
   context.putImageData(image, 0, 0)
   return canvas.toDataURL('image/png')
+}
+
+export function countedThresholds(min: number, max: number, count: number): number[] {
+  if (max > min) return linearThresholds(min, max, count)
+  return count >= 1 ? [min] : []
 }
 
 /** The thresholds of L.contour: d3.range(min, max, (max - min) / count). */
