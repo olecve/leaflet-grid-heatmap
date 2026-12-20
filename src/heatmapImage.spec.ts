@@ -41,6 +41,10 @@ describe('countedThresholds', () => {
   it('gives one threshold, at the value, when every value is the same', () => {
     expect(countedThresholds(0, 0, 5), 'a frame of calm wind still draws its first band').toEqual([0])
   })
+
+  it('gives no threshold for a count of 0, also when every value is the same', () => {
+    expect([countedThresholds(0, 10, 0), countedThresholds(3, 3, 0)]).toEqual([[], []])
+  })
 })
 
 describe('finiteValue', () => {
@@ -264,6 +268,25 @@ describe('renderPixels', () => {
     expect(alphaAt(fading(0), 0, 16), 'without an edge fade').toBe(255)
   })
 
+  it('paints every pixel of a field of one value with that value as its threshold', () => {
+    const axis = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    for (const value of [5, 7.2, 0.1]) {
+      const pixels = renderPixels({
+        latitudes: axis,
+        longitudes: axis,
+        values: new Float64Array(81).fill(value),
+        width: 32,
+        height: 32,
+        thresholds: [value],
+        colors: stackBands([value], () => [255, 0, 0, 1]),
+      })
+      expect(
+        pixels.filter((_, k) => k % 4 === 3).every(alpha => alpha === 255),
+        `the blend of four corners of ${value} can round 1 ulp below ${value}`,
+      ).toBe(true)
+    }
+  })
+
   it('leaves the pixels below every threshold transparent', () => {
     expect(Array.from(render([-1, -1, -1, -1]))).toEqual(new Array(16).fill(0))
   })
@@ -330,7 +353,7 @@ describe('heatmapPixels', () => {
   })
 
   it('draws numeric strings as their numbers, as plain JavaScript reads them from JSON', () => {
-    const asStrings = heatmapPixels({ ...options, getProperty: p => String(p.value) as unknown as number })
+    const asStrings = heatmapPixels({ ...options, getProperty: p => String(p.value) })
     expect(asStrings!.pixels).toEqual(heatmapPixels(options)!.pixels)
   })
 

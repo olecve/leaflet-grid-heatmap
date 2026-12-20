@@ -18,7 +18,7 @@ export type HeatmapOptions<T> = {
    * A numeric string counts as its number. Any other value that is not a finite number, such as null, NaN or Infinity,
    * counts as empty.
    */
-  getProperty: (properties: T) => number | null | undefined
+  getProperty: (properties: T) => number | string | null | undefined
   /**
    * A count of thresholds, evenly spaced between the min and the max of the features, or the thresholds, ascending.
    * When every value is the same, a count gives one band, at that value.
@@ -28,8 +28,9 @@ export type HeatmapOptions<T> = {
   /** Without it, the axes are the coordinates of the features. */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
-   * The value of a grid point that has no feature. Without it, such a point is empty, and the image fades out half a
-   * cell before it. The thresholds come from the features only, not from this value.
+   * The value of an empty grid point: one with no feature, or with a value that getProperty gives as empty. Without it,
+   * such a point stays empty, and the image fades out half a cell before it. The thresholds come from the features
+   * only, not from this value.
    */
   emptyValue?: number
   /**
@@ -107,7 +108,7 @@ export function gridValues<T>({
   longitudes,
 }: {
   geoJson: FeatureCollection<Point, T>
-  getProperty: (properties: T) => number | null | undefined
+  getProperty: (properties: T) => number | string | null | undefined
   latitudes: number[]
   longitudes: number[]
 }): Float64Array {
@@ -242,25 +243,37 @@ export function renderPixels({
       const w11 = ti * tj
       let validWeight = 0
       let sum = 0
+      let low = Infinity
+      let high = -Infinity
       if (!Number.isNaN(v00)) {
         validWeight += w00
         sum += v00 * w00
+        low = Math.min(low, v00)
+        high = Math.max(high, v00)
       }
       if (!Number.isNaN(v01)) {
         validWeight += w01
         sum += v01 * w01
+        low = Math.min(low, v01)
+        high = Math.max(high, v01)
       }
       if (!Number.isNaN(v10)) {
         validWeight += w10
         sum += v10 * w10
+        low = Math.min(low, v10)
+        high = Math.max(high, v10)
       }
       if (!Number.isNaN(v11)) {
         validWeight += w11
         sum += v11 * w11
+        low = Math.min(low, v11)
+        high = Math.max(high, v11)
       }
       const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
-      const colorOffset = countThresholdsAtOrBelow(thresholds, sum / validWeight) * 4
+      // Rounding can put the blend of equal corners 1 ulp below them, under a threshold that equals them.
+      const value = Math.min(high, Math.max(low, sum / validWeight))
+      const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
       const pixel = (y * width + x) * 4
       pixels[pixel] = colors[colorOffset]
@@ -285,7 +298,8 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
 }
 
 export function countedThresholds(min: number, max: number, count: number): number[] {
-  return max > min ? linearThresholds(min, max, count) : [min]
+  if (max > min) return linearThresholds(min, max, count)
+  return count >= 1 ? [min] : []
 }
 
 /** The thresholds of L.contour: d3.range(min, max, (max - min) / count). */

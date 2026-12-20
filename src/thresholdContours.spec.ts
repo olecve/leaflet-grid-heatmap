@@ -36,6 +36,19 @@ describe('createThresholdContours', () => {
     expect(contours[0].coordinates, 'an empty grid point counts as 0, not as a hole').toHaveLength(1)
   })
 
+  it('counts a value that is not a finite number as 0, as the image with an empty value of 0 does', () => {
+    const contours = contoursOf(
+      [
+        [0, 0, 0],
+        [0, Infinity, 0],
+        [0, NaN, 0],
+      ],
+      [1],
+    )
+
+    expect(contours[0].coordinates, 'an Infinity would fill every band around its grid point').toEqual([])
+  })
+
   it('places the contour around the grid point of the value, in latitude and longitude', () => {
     const [contour] = contoursOf(
       [

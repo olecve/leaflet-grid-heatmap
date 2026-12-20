@@ -81,8 +81,8 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `bandColor(threshold)`: the color of the band, as `[r, g, b, alpha]`, with `r`, `g` and `b` from 0 to 255 and
     `alpha` from 0 to 1.
   - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
-  - `emptyValue`: the value of a grid point that has no feature. Without it, such a point is empty, and the image fades
-    out half a cell before it.
+  - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
+    it, such a point stays empty, and the image fades out half a cell before it.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
     image stops at the edges, which shows as a straight line where the values there are high.
   - `emptyBorder`: when `true`, empties the first row and column of the grid and the last two of each, before the
@@ -94,9 +94,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON
   `MultiPolygon`s, one for each threshold, for example for an SVG layer on a still map. `values` is row by row, rows
-  from `latitudes`, with `null` for an empty grid point. An empty grid point counts as 0 here, while the image fades out
-  around it. Pass `emptyValue: 0` to `createHeatmapImage` for an image that matches the polygons. Polygons have no edge
-  fade, so they stop at the edges of the grid.
+  from `latitudes`, with `null` for an empty grid point. An empty grid point, or a value that is not a finite number,
+  counts as 0 here, while the image fades out around it. Pass `emptyValue: 0` to `createHeatmapImage` for an image that
+  matches the polygons. Polygons have no edge fade, so they stop at the edges of the grid.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License
