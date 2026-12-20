@@ -132,6 +132,11 @@ describe('createThresholdContours', () => {
     expect(descendingNorth).toBeCloseTo(north, 5)
   })
 
+  it('gives no contours for fewer than 2 points on an axis', () => {
+    const contours = createThresholdContours({ latitudes: [60], longitudes, values: [[0, 5, 0]], thresholds: [1] })
+    expect(contours, 'one point has no step to place a ring by, so every coordinate would be NaN').toEqual([])
+  })
+
   describe('winds exterior rings counterclockwise and holes clockwise, as RFC 7946 asks', () => {
     const signedArea = (ring: number[][]) =>
       ring.reduce((sum, [x1, y1], i) => {

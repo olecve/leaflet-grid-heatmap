@@ -19,7 +19,7 @@ function ascends(axis: number[]): boolean {
 /**
  * The area at or above each threshold, as L.contour draws it, for any thresholds. An empty grid point, null or a value
  * that is not a finite number, counts as 0, as in L.contour. Exterior rings run counterclockwise and holes clockwise, as
- * RFC 7946 asks.
+ * RFC 7946 asks. Gives no contours for fewer than 2 points on an axis, as the image gives none.
  */
 export function createThresholdContours({
   latitudes,
@@ -32,6 +32,7 @@ export function createThresholdContours({
   values: (number | null)[][]
   thresholds: number[]
 }): ThresholdContour[] {
+  if (latitudes.length < 2 || longitudes.length < 2) return []
   const bands = contours().size([longitudes.length, latitudes.length]).thresholds(thresholds)(
     values.flat().map(value => finiteValue(value) || 0),
   )
