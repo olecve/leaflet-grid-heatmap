@@ -112,7 +112,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   from `latitudes`, with `null` for an empty grid point. An empty grid point, or a value that is not a finite number,
   counts as 0 here, while the image fades out around it. Pass `emptyValue: 0` to `createHeatmapImage` for an image that
   matches the polygons. The polygons use the axes as given, so give both the same grid, without coordinates 0.00001° or
-  less apart. Polygons have no edge fade, so they stop at the edges of the grid.
+  less apart. Polygons have no edge fade, so they stop at the edges of the grid. Exterior rings run counterclockwise and
+  holes clockwise, as RFC 7946 asks, for any order of the axes. d3-geo expects the opposite order, so reverse each ring
+  before you draw the polygons with it. An axis with fewer than 2 points gives no polygons.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License
