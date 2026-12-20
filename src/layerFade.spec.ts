@@ -24,7 +24,9 @@ function createMap({ hasView = true } = {}) {
       if (hasView) (layer as unknown as FakeLayer).fire('add')
       else waiting.push(layer as unknown as FakeLayer)
     }),
-    removeLayer: vi.fn((layer: L.Layer) => layers.delete(layer)),
+    removeLayer: vi.fn((layer: L.Layer) => {
+      if (layers.delete(layer) && hasView) (layer as unknown as FakeLayer).fire('remove')
+    }),
   }
 }
 
@@ -342,5 +344,32 @@ describe('createFrameSwitcher', () => {
 
     expect(first.image.style.mixBlendMode, 'added to another map, it would add up with the tiles').toBe('')
     expect(first.handlerCount('add')).toBe(0)
+  })
+
+  it('gives a frame removed outside the switcher its own pane and normal blending back', () => {
+    const { map, switcher, first } = setUp()
+    first.options.pane = 'myPane'
+
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+
+    expect(first.options.pane, 'added to another map, Leaflet would find no pane').toBe('myPane')
+    expect(first.image.style.mixBlendMode).toBe('')
+  })
+
+  it('keeps the own pane of a frame removed outside the switcher before the map has a view, and shown again', () => {
+    const map = createMap({ hasView: false })
+    const switcher = createFrameSwitcher(asMap(map))
+    const first = createLayer()
+    const second = createLayer()
+    first.options.pane = 'myPane'
+
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+    switcher.show(asLayer(second))
+    switcher.show(asLayer(first))
+    switcher.clear()
+
+    expect(first.options.pane, 'the pane of the switcher would become its own pane').toBe('myPane')
   })
 })

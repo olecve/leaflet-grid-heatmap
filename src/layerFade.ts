@@ -36,9 +36,12 @@ export function createFrameSwitcher(map: L.Map) {
   // The frames blend only with each other here, not with the layers below the pane.
   pane.style.isolation = 'isolate'
   pane.style.zIndex = FRAME_PANE_Z_INDEX
-  const movedFrames = new Map<L.ImageOverlay, { paneBefore: string | undefined; blend: () => void }>()
+  const restoreFrames = new Map<L.ImageOverlay, () => void>()
 
   function addFrame(layer: L.ImageOverlay) {
+    // A frame removed outside the switcher before the map had a view is still moved, with no remove event to undo it.
+    restoreFrames.get(layer)?.()
+    const paneBefore = layer.options.pane
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
     const blend = () => {
       layer.off('add', blend)
@@ -47,21 +50,25 @@ export function createFrameSwitcher(map: L.Map) {
       const element = layer.getElement()
       if (element) element.style.mixBlendMode = 'plus-lighter'
     }
-    movedFrames.set(layer, { paneBefore: layer.options.pane, blend })
+    // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
+    const restore = () => {
+      restoreFrames.delete(layer)
+      layer.off('add', blend)
+      layer.off('remove', restore)
+      layer.getElement()?.style.removeProperty('mix-blend-mode')
+      layer.options.pane = paneBefore
+    }
+    restoreFrames.set(layer, restore)
     layer.options.pane = paneName
     layer.on('add', blend)
+    layer.on('remove', restore)
     layer.addTo(map)
   }
 
   function removeFrame(layer: L.ImageOverlay) {
     map.removeLayer(layer)
-    const moved = movedFrames.get(layer)
-    if (!moved) return
-    movedFrames.delete(layer)
-    // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
-    layer.off('add', moved.blend)
-    layer.getElement()?.style.removeProperty('mix-blend-mode')
-    layer.options.pane = moved.paneBefore
+    // Leaflet fires no remove event before the map has a view.
+    restoreFrames.get(layer)?.()
   }
 
   function removeFadingFrames() {

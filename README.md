@@ -108,7 +108,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   shows the overlays in a pane of its own, `switcher.pane`, and blends them with `plus-lighter`, so two frames halfway
   through a fade add up to one whole frame. The pane has a z-index of 350, between the tiles and the overlay pane, so
   vectors draw over the data. To change that, set `switcher.pane.style.zIndex`. A removed frame gets its own pane and
-  normal blending back.
+  normal blending back. Pass overlays that are not on the map yet: one that already is stays in its own pane, with
+  normal blending. With `preferCanvas: true`, the canvas of the overlay pane covers the frames, so for interactive
+  frames raise `switcher.pane.style.zIndex` above 400.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON
