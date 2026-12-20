@@ -2,7 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
 import { finiteValue } from './finiteValue.js'
-import { type GridAxis, axisOfCoordinates, nearestIndex } from './gridAxis.js'
+import { type GridAxis, axisOfCoordinates, gapToRun, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
@@ -30,8 +30,8 @@ export type HeatmapOptions<T> = {
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
   /**
-   * Without it, the axes are the coordinates of the features. A run of coordinates at most 0.00001° apart is one grid
-   * point, and a feature takes the grid point nearest to it.
+   * Without it, the axes are the coordinates of the features. Coordinates at most 0.00001° above a grid point are on
+   * it, and a feature takes the grid point nearest to it.
    */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
@@ -133,8 +133,8 @@ export function gridValues<T>({
     const column = nearestIndex(longitudes, lon)
     if (row === undefined || column === undefined) continue
     const cell = row * columns + column
-    const distance = Math.abs(latitudes.points[row] - lat) + Math.abs(longitudes.points[column] - lon)
-    // On a tie, the later feature wins, so a feature can correct an earlier one at the same place.
+    const distance = gapToRun(latitudes, row, lat) + gapToRun(longitudes, column, lon)
+    // On a tie, the later feature wins, so a finite value can replace an earlier one at the same place.
     if (distance <= distances[cell]) {
       distances[cell] = distance
       values[cell] = value

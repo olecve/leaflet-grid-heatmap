@@ -133,19 +133,30 @@ describe('gridValues', () => {
     expect(Array.from(values)).toEqual([NaN])
   })
 
-  it('puts a feature anywhere in a merged run of coordinates on the grid point of the run', () => {
+  it('puts a feature anywhere in a run of coordinates on the grid point of the run', () => {
     const values = gridValues({
-      geoJson: points([10, 51.000016, 7]),
+      geoJson: points([10, 51.000008, 7]),
       getProperty: p => p.value,
-      latitudes: axisOfCoordinates([51, 51.000008, 51.000016, 52]),
+      latitudes: axisOfCoordinates([51, 51.000008, 52]),
       longitudes: axisOfCoordinates([10, 11]),
     })
-    expect(Array.from(values), 'the run is 0.000016° wide, more than the snap from its first point').toEqual([
-      7,
-      NaN,
-      NaN,
-      NaN,
-    ])
+    expect(Array.from(values)).toEqual([7, NaN, NaN, NaN])
+  })
+
+  it('keeps a feature inside a run over a nearer-looking one off the run, in any order', () => {
+    const onRun = [10, 51.000008, 7] as [number, number, number]
+    const offRun = [10, 50.999995, 99] as [number, number, number]
+    const valueAt51 = (...features: [number, number, number][]) =>
+      gridValues({
+        geoJson: points(...features),
+        getProperty: p => p.value,
+        latitudes: axisOfCoordinates([51, 51.000008, 52]),
+        longitudes: axisOfCoordinates([10, 11]),
+      })[0]
+    expect(
+      [valueAt51(onRun, offRun), valueAt51(offRun, onRun)],
+      'measured from 51, the feature off the run is the nearer one',
+    ).toEqual([7, 7])
   })
 
   it('keeps the later of two features at the same place', () => {
@@ -409,7 +420,7 @@ describe('heatmapPixels', () => {
       grid: undefined,
       geoJson: points([1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10], [1, NaN, 7]),
     })
-    expect(image?.height, 'a NaN made the tolerance NaN, so the axis shrank to one point').toBe(4)
+    expect(image?.height, 'a coordinate that is not a finite number must not break the axis').toBe(4)
   })
 
   it('merges near-equal values of a given grid into one grid point', () => {
