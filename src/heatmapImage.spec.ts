@@ -159,6 +159,20 @@ describe('gridValues', () => {
     ).toEqual([7, 7])
   })
 
+  it('reads the value of a feature on the grid only', () => {
+    const read: number[] = []
+    gridValues({
+      geoJson: points([10, 50, 1], [99, 50, 2]),
+      getProperty: p => {
+        read.push(p.value)
+        return p.value
+      },
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11]),
+    })
+    expect(read, 'a slow or strict getProperty would run for features of other grids').toEqual([1])
+  })
+
   it('keeps the later of two features at the same place', () => {
     const values = gridValues({
       geoJson: points([10, 50, 1], [10, 50, 2]),

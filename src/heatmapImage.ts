@@ -126,12 +126,12 @@ export function gridValues<T>({
   const distances = new Float64Array(latitudes.points.length * columns).fill(Infinity)
   const values = new Float64Array(latitudes.points.length * columns).fill(NaN)
   for (const feature of geoJson.features) {
-    const value = finiteValue(getProperty(feature.properties))
-    if (Number.isNaN(value)) continue
     const [lon, lat] = feature.geometry.coordinates
     const row = nearestIndex(latitudes, lat)
     const column = nearestIndex(longitudes, lon)
     if (row === undefined || column === undefined) continue
+    const value = finiteValue(getProperty(feature.properties))
+    if (Number.isNaN(value)) continue
     const cell = row * columns + column
     const distance = gapToRun(latitudes, row, lat) + gapToRun(longitudes, column, lon)
     // On a tie, the later feature wins, so a finite value can replace an earlier one at the same place.

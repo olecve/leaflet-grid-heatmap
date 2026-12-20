@@ -84,9 +84,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
     Coordinates at most 0.00001° (about 1 m) above a grid point are on that point, so float noise, or coordinates
     written with 6 decimals, add no rows. A grid step must be more than that. A feature takes the grid point nearest to
-    it, and a feature farther than 0.00001° from every grid point is left out. When two features land on one grid point,
-    the nearer one wins, and on a tie the later one. A feature with an empty value does not replace the value of another
-    feature.
+    it, and a feature farther than 0.00001° from the coordinates of every grid point is left out. When two features land
+    on one grid point, the nearer one wins, and on a tie the later one. A feature with an empty value does not replace
+    the value of another feature.
   - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
     it, such a point stays empty, and the image fades out half a cell before it.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
