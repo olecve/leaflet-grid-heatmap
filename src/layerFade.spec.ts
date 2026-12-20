@@ -38,6 +38,8 @@ describe('createFrameSwitcher', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   function setUp() {
@@ -134,6 +136,59 @@ describe('createFrameSwitcher', () => {
     expect(first.getElement().classList.contains(FADING_FRAME_CLASS), 'it fades out on the next step').toBe(true)
   })
 
+  it('applies opacity 1 to a fading-out frame that comes back before the fade class goes back on', () => {
+    const { switcher, first } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(null)
+    const flush = vi.spyOn(window, 'getComputedStyle')
+    const addClass = vi.spyOn(first.getElement().classList, 'add')
+
+    switcher.show(asLayer(first))
+
+    const opacityAt = first.setOpacity.mock.invocationCallOrder.at(-1)!
+    const classAt = addClass.mock.invocationCallOrder.at(-1)!
+    expect(
+      flush.mock.invocationCallOrder.some(order => order > opacityAt && order < classAt),
+      'without a style flush between them, the browser fades the frame up from 0',
+    ).toBe(true)
+  })
+
+  it('removes the frames that still fade out when cleared', () => {
+    const { map, switcher, first, second } = setUp()
+    const third = createLayer()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    switcher.show(asLayer(third))
+
+    switcher.clear()
+
+    expect(
+      [first, second, third].map(layer => map.hasLayer(asLayer(layer))),
+      'the old frames would stay on the map until their fade ends',
+    ).toEqual([false, false, false])
+  })
+
+  it('leaves only the last frame after fast steps', () => {
+    const { map, switcher, first, second } = setUp()
+    const third = createLayer()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    switcher.show(asLayer(third))
+
+    vi.advanceTimersByTime(FADE_MS)
+
+    expect([first, second, third].map(layer => map.hasLayer(asLayer(layer)))).toEqual([false, false, true])
+  })
+
+  it('does nothing when an empty frame follows nothing', () => {
+    const { map, switcher } = setUp()
+
+    switcher.show(null)
+
+    expect(map.addLayer).not.toHaveBeenCalled()
+    expect(map.removeLayer).not.toHaveBeenCalled()
+  })
+
   it('removes the old frame at once while the system asks for reduced motion', () => {
     const { map, switcher, first, second } = setUp()
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }))
@@ -143,6 +198,5 @@ describe('createFrameSwitcher', () => {
     vi.advanceTimersByTime(0)
 
     expect(map.hasLayer(asLayer(first)), 'the setting is read at each step, not once at page load').toBe(false)
-    vi.unstubAllGlobals()
   })
 })
