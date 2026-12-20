@@ -38,6 +38,8 @@ describe('createFrameSwitcher', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   function setUp() {
@@ -149,7 +151,6 @@ describe('createFrameSwitcher', () => {
       flush.mock.invocationCallOrder.some(order => order > opacityAt && order < classAt),
       'without a style flush between them, the browser fades the frame up from 0',
     ).toBe(true)
-    flush.mockRestore()
   })
 
   it('removes the frames that still fade out when cleared', () => {
@@ -197,6 +198,5 @@ describe('createFrameSwitcher', () => {
     vi.advanceTimersByTime(0)
 
     expect(map.hasLayer(asLayer(first)), 'the setting is read at each step, not once at page load').toBe(false)
-    vi.unstubAllGlobals()
   })
 })

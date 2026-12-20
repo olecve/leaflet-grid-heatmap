@@ -14,7 +14,7 @@ function flushPendingStyles(element: HTMLElement) {
 }
 
 /**
- * Crossfades from one frame to the next. The first frame, and a frame that comes back after an empty one, show at once.
+ * Crossfades from one frame to the next. The first frame, and any frame after an empty one, show at once.
  * clear() removes every frame of this switcher at once, the ones that still fade out too.
  */
 export function createFrameSwitcher(map: L.Map) {
