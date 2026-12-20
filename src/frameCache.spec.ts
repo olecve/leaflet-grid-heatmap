@@ -37,4 +37,18 @@ describe('createFrameCache', () => {
     getOrBuild(frame, 'a', build)
     expect(build).toHaveBeenCalledTimes(1)
   })
+
+  it('does not cache a build that throws, so the next call builds again', () => {
+    const getOrBuild = createFrameCache<string>()
+    const frame = {}
+    const failing = () => {
+      throw new Error('no data yet')
+    }
+
+    expect(() => getOrBuild(frame, 'a', failing)).toThrow('no data yet')
+    expect(
+      getOrBuild(frame, 'a', () => 'layer'),
+      'a failed build would leave nothing to show',
+    ).toBe('layer')
+  })
 })

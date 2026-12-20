@@ -1,6 +1,6 @@
 import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { axisOfCoordinates } from './gridAxis.js'
 import {
@@ -9,6 +9,7 @@ import {
   columnPositions,
   countThresholdsAtOrBelow,
   countedThresholds,
+  createHeatmapImage,
   edgeAlpha,
   edgeFadeAlpha,
   emptyGridBorder,
@@ -299,6 +300,19 @@ describe('stackBands', () => {
   it('counts a band without a finite alpha as transparent', () => {
     expect(Array.from(stackBands([0], () => [255, 0, 0, NaN]).slice(4, 8))).toEqual([0, 0, 0, 0])
   })
+
+  it('clamps an alpha above 1 to opaque and below 0 to transparent, before the next band blends over it', () => {
+    const over = (alpha: number) =>
+      Array.from(
+        stackBands([0, 1], threshold => (threshold === 0 ? [255, 0, 0, alpha] : [0, 0, 255, 0.5])).slice(8, 12),
+      )
+    expect(over(3), 'an alpha of 3 would outweigh the blue band').toEqual([128, 0, 128, 255])
+    expect(over(-1), 'an alpha of -1 would cancel the blue band').toEqual([0, 0, 255, 128])
+  })
+
+  it('gives only the transparent color of no band for no thresholds', () => {
+    expect(Array.from(stackBands([], () => [255, 0, 0, 1]))).toEqual([0, 0, 0, 0])
+  })
 })
 
 describe('renderPixels', () => {
@@ -499,6 +513,26 @@ describe('heatmapPixels', () => {
     ).toBe(0)
   })
 
+  it('draws nothing, and does not throw, for no thresholds', () => {
+    const image = heatmapPixels({ ...options, thresholds: [] })!
+    expect(image.pixels.every(byte => byte === 0)).toBe(true)
+  })
+
+  it('draws one band, at the minimum, for a count of 1', () => {
+    const image = heatmapPixels({ ...options, thresholds: 1 })!
+    expect(Math.max(...redOf(image)), 'the one threshold is the minimum, 5').toBe(50)
+  })
+
+  it('gives the same pixels and bounds for axes in descending order', () => {
+    const descending = heatmapPixels({
+      ...options,
+      grid: { latitudes: [...options.grid.latitudes].reverse(), longitudes: [...options.grid.longitudes].reverse() },
+    })!
+    const ascending = heatmapPixels(options)!
+    expect(descending.bounds).toEqual(ascending.bounds)
+    expect(descending.pixels).toEqual(ascending.pixels)
+  })
+
   it('gives no image for fewer than 2 points on an axis, for no value, or for a grid beyond 85.05°', () => {
     expect(heatmapPixels({ ...options, grid: { ...options.grid, latitudes: [50] } })).toBeNull()
     expect(
@@ -550,5 +584,55 @@ describe('parseColor', () => {
 
   it('throws on any other color', () => {
     expect(() => parseColor('red')).toThrow('Unsupported color: red')
+  })
+})
+
+describe('createHeatmapImage', () => {
+  const options = {
+    geoJson: points([1, 51, 5], [2, 51, 6], [3, 51, 7], [1, 52, 9], [2, 52, 10], [3, 52, 11]),
+    getProperty: (p: { value: number }) => p.value,
+    thresholds: 5,
+    bandColor: (threshold: number): BandColor => [threshold * 10, 0, 0, 1],
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('encodes the pixels as a PNG data URL over the bounds of the grid', () => {
+    const putImageData = vi.fn()
+    const createImageData = vi.fn((width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+    }))
+    const context = { createImageData, putImageData }
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA')
+
+    const image = createHeatmapImage(options)
+
+    expect(image).toEqual({ url: 'data:image/png;base64,AAAA', bounds: heatmapPixels(options)!.bounds })
+    expect(toDataURL).toHaveBeenCalledWith('image/png')
+    expect(putImageData.mock.calls[0][0].data, 'the canvas gets the pixels of the image').toEqual(
+      heatmapPixels(options)!.pixels,
+    )
+    const { width, height } = heatmapPixels(options)!
+    const canvas = getContext.mock.contexts[0] as HTMLCanvasElement
+    expect([width, height], 'a grid of 3 by 2 points gives an image wider than high').toEqual([8, 4])
+    expect([canvas.width, canvas.height], 'swapped, the image would be drawn on its side').toEqual([width, height])
+    expect(createImageData).toHaveBeenCalledWith(width, height)
+  })
+
+  it('gives no image when the browser gives no 2D canvas context', () => {
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    expect(createHeatmapImage(options)).toBeNull()
+    expect(getContext, 'the null comes from the missing context, not from an earlier exit').toHaveBeenCalledWith('2d')
+  })
+
+  it('gives no image, and draws no canvas, when the grid gives no pixels', () => {
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    expect(createHeatmapImage({ ...options, geoJson: points([1, 51, 5]) })).toBeNull()
+    expect(getContext).not.toHaveBeenCalled()
   })
 })

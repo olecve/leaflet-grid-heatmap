@@ -93,4 +93,42 @@ describe('createThresholdContours', () => {
     expect(Math.min(...ring.map(([lon]) => lon)), 'the value sits on the west edge of the grid').toBeCloseTo(30)
     expect((Math.min(...ring.map(([, lat]) => lat)) + Math.max(...ring.map(([, lat]) => lat))) / 2).toBeCloseTo(61)
   })
+
+  it('places the contour on uneven axes by the coordinates of the grid points', () => {
+    const [contour] = createThresholdContours({
+      latitudes: [0, 1, 5],
+      longitudes: [0, 1, 5],
+      values: [
+        [0, 0, 0],
+        [0, 5, 0],
+        [0, 0, 0],
+      ],
+      thresholds: [1],
+    })
+    const lons = contour.coordinates[0][0].map(([lon]) => lon)
+    expect(Math.min(...lons), '0.8 of the way from 1 towards 0').toBeCloseTo(0.2)
+    expect(Math.max(...lons), '0.8 of the way from 1 towards 5, a step of 4').toBeCloseTo(4.2)
+  })
+
+  it('places the contour the same for latitudes in descending order, with the rows in the same order', () => {
+    const values = [
+      [0, 0, 0],
+      [0, 5, 0],
+      [0, 9, 0],
+      [0, 0, 0],
+    ]
+    const latitudeRange = (latitudes: number[], rows: number[][]) => {
+      const [contour] = createThresholdContours({ latitudes, longitudes, values: rows, thresholds: [1] })
+      const lats = contour.coordinates[0][0].map(([, lat]) => lat)
+      return [Math.min(...lats), Math.max(...lats)]
+    }
+    const [south, north] = latitudeRange([60, 61, 62, 63], values)
+    const [descendingSouth, descendingNorth] = latitudeRange([63, 62, 61, 60], [...values].reverse())
+    expect([south, north], 'both edges lie between grid points, not on the edge rows').toEqual([
+      expect.closeTo(60.2, 5),
+      expect.closeTo(62 + 8 / 9, 5),
+    ])
+    expect(descendingSouth).toBeCloseTo(south, 5)
+    expect(descendingNorth).toBeCloseTo(north, 5)
+  })
 })
