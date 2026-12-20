@@ -1,8 +1,10 @@
 import { FeatureCollection, Point } from 'geojson'
+import L from 'leaflet'
 import { describe, expect, it } from 'vitest'
 
 import {
   BandColor,
+  MAX_LATITUDE,
   columnPositions,
   countThresholdsAtOrBelow,
   countedThresholds,
@@ -158,14 +160,18 @@ describe('columnPositions', () => {
 
 describe('rowPositions', () => {
   it('starts the rows at 85.05°, where Leaflet clamps the north edge of the image', () => {
-    const [northRow] = rowPositions([-80, 89.9], 1000)
-    expect(northRow, 'the row at 89.8° would sit where Leaflet draws 82°').toBeCloseTo((85.05 + 80) / 169.9, 2)
+    const [northRow] = rowPositions([-80, 89.9], 10000)
+    expect(-80 + northRow * 169.9, 'the row at 89.8° would sit where Leaflet draws 82°').toBeCloseTo(85.05, 2)
+  })
+
+  it('clamps at the latitude where Leaflet clamps', () => {
+    const projection = L.Projection.SphericalMercator as L.Projection & { MAX_LATITUDE: number }
+    expect(MAX_LATITUDE, '@types/leaflet leaves the constant out, so the code copies it').toBe(projection.MAX_LATITUDE)
   })
 
   it('gives distinct rows for a grid that reaches a pole', () => {
-    const rows = Array.from(rowPositions([-90, 0, 90], 8))
-    expect(rows.every(Number.isFinite), 'the Mercator y of 90° is Infinity').toBe(true)
-    expect(new Set(rows).size, 'every row read the south row').toBe(8)
+    const rows = rowPositions([-90, 0, 90], 8)
+    expect(new Set(rows).size, 'the Mercator y of -90° is -Infinity, so every row read the south row').toBe(8)
   })
 
   it('goes from north to south', () => {
@@ -286,6 +292,23 @@ describe('renderPixels', () => {
     }
   })
 
+  it('fades out towards 85.05°, where Leaflet cuts off a grid that reaches a pole', () => {
+    const latitudes = Array.from({ length: 181 }, (_, k) => k - 90)
+    const pixels = renderPixels({
+      latitudes,
+      longitudes: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+      values: new Float64Array(181 * 9).fill(10),
+      width: 32,
+      height: 400,
+      thresholds: [0, 5],
+      colors,
+      edgeFade: 2,
+    })
+    const alphaAt = (y: number) => pixels[(y * 32 + 16) * 4 + 3]
+    expect([alphaAt(0), alphaAt(399)], 'a fade at ±90° is cut off, so the edges would be straight').toEqual([0, 0])
+    expect(alphaAt(200)).toBe(255)
+  })
+
   it('leaves the pixels below every threshold transparent', () => {
     expect(Array.from(render([-1, -1, -1, -1]))).toEqual(new Array(16).fill(0))
   })
@@ -340,8 +363,16 @@ describe('heatmapPixels', () => {
     ).toBe(0)
   })
 
-  it('gives no image for fewer than 2 points on an axis, or for no value', () => {
+  it('gives no image for fewer than 2 points on an axis, for no value, or for a grid beyond 85.05°', () => {
     expect(heatmapPixels({ ...options, grid: { ...options.grid, latitudes: [50] } })).toBeNull()
+    expect(
+      heatmapPixels({
+        ...options,
+        geoJson: points([1, 86, 5], [2, 86, 6], [1, 87, 9], [2, 87, 10]),
+        grid: { ...options.grid, latitudes: [86, 87, 88] },
+      }),
+      'Leaflet draws a grid north of 85.05° with no height',
+    ).toBeNull()
     expect(heatmapPixels({ ...options, geoJson: points([1, 51, NaN]), thresholds: [1] })).toBeNull()
   })
 
