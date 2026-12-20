@@ -82,6 +82,11 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `bandColor(threshold)`: the color of the band, as `[r, g, b, alpha]`, with `r`, `g` and `b` from 0 to 255 and
     `alpha` from 0 to 1.
   - `grid`: the axes, as `{ latitudes, longitudes }`. Without it, the axes are the coordinates of the features.
+    Coordinates at most 0.00001° (about 1 m) above a grid point are on that point, so float noise, or coordinates
+    written with 6 decimals, add no rows. A grid step must be more than that. A feature takes the grid point nearest to
+    it, and a feature farther than 0.00001° from the coordinates of every grid point is left out. When two features land
+    on one grid point, the nearer one wins, and on a tie the later one. A feature with an empty value does not replace
+    the value of another feature.
   - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
     it, such a point stays empty, and the image fades out half a cell before it.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
@@ -97,7 +102,8 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   `MultiPolygon`s, one for each threshold, for example for an SVG layer on a still map. `values` is row by row, rows
   from `latitudes`, with `null` for an empty grid point. An empty grid point, or a value that is not a finite number,
   counts as 0 here, while the image fades out around it. Pass `emptyValue: 0` to `createHeatmapImage` for an image that
-  matches the polygons. Polygons have no edge fade, so they stop at the edges of the grid.
+  matches the polygons. The polygons use the axes as given, so give both the same grid, without coordinates 0.00001° or
+  less apart. Polygons have no edge fade, so they stop at the edges of the grid.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License

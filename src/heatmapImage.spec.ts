@@ -2,6 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 import { describe, expect, it } from 'vitest'
 
+import { axisOfCoordinates } from './gridAxis.js'
 import {
   BandColor,
   MAX_LATITUDE,
@@ -83,18 +84,41 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10, 50, 1], [12, 50, 2], [11, 51, 3], [99, 50, 4]),
       getProperty: p => p.value,
-      latitudes: [50, 51],
-      longitudes: [10, 11, 12],
+      latitudes: axisOfCoordinates([50, 51]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
     })
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
+  })
+
+  it('puts a feature within 0.00001° of a grid point on that point', () => {
+    const values = gridValues({
+      geoJson: points([10.0000001, 50, 1], [11.000004, 50.000001, 2], [11.5, 50, 3]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
+    })
+    expect(Array.from(values), 'the feature at 11.5 is between two grid points').toEqual([1, 2, NaN])
+  })
+
+  it('keeps the feature nearest to a grid point, in any order of the features', () => {
+    const near = [11, 50, 2] as [number, number, number]
+    const off = [11.000005, 50, 99] as [number, number, number]
+    const valueAt11 = (...features: [number, number, number][]) =>
+      gridValues({
+        geoJson: points(...features),
+        getProperty: p => p.value,
+        latitudes: axisOfCoordinates([50]),
+        longitudes: axisOfCoordinates([10, 11, 12]),
+      })[1]
+    expect([valueAt11(near, off), valueAt11(off, near)], 'the last feature used to win').toEqual([2, 2])
   })
 
   it('empties a value that is not a finite number', () => {
     const values = gridValues({
       geoJson: points([10, 50, Infinity], [11, 50, -Infinity], [12, 50, NaN], [13, 50, 0]),
       getProperty: p => p.value,
-      latitudes: [50],
-      longitudes: [10, 11, 12, 13],
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12, 13]),
     })
     expect(Array.from(values), 'an Infinity would stretch a count of thresholds to nothing').toEqual([NaN, NaN, NaN, 0])
   })
@@ -103,10 +127,70 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10, 50, 1]),
       getProperty: () => null,
-      latitudes: [50],
-      longitudes: [10],
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10]),
     })
     expect(Array.from(values)).toEqual([NaN])
+  })
+
+  it('puts a feature anywhere in a run of coordinates on the grid point of the run', () => {
+    const values = gridValues({
+      geoJson: points([10, 51.000008, 7]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([51, 51.000008, 52]),
+      longitudes: axisOfCoordinates([10, 11]),
+    })
+    expect(Array.from(values)).toEqual([7, NaN, NaN, NaN])
+  })
+
+  it('keeps a feature inside a run over a nearer-looking one off the run, in any order', () => {
+    const onRun = [10, 51.000008, 7] as [number, number, number]
+    const offRun = [10, 50.999995, 99] as [number, number, number]
+    const valueAt51 = (...features: [number, number, number][]) =>
+      gridValues({
+        geoJson: points(...features),
+        getProperty: p => p.value,
+        latitudes: axisOfCoordinates([51, 51.000008, 52]),
+        longitudes: axisOfCoordinates([10, 11]),
+      })[0]
+    expect(
+      [valueAt51(onRun, offRun), valueAt51(offRun, onRun)],
+      'measured from 51, the feature off the run is the nearer one',
+    ).toEqual([7, 7])
+  })
+
+  it('reads the value of a feature on the grid only', () => {
+    const read: number[] = []
+    gridValues({
+      geoJson: points([10, 50, 1], [99, 50, 2]),
+      getProperty: p => {
+        read.push(p.value)
+        return p.value
+      },
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11]),
+    })
+    expect(read, 'a slow or strict getProperty would run for features of other grids').toEqual([1])
+  })
+
+  it('keeps the later of two features at the same place', () => {
+    const values = gridValues({
+      geoJson: points([10, 50, 1], [10, 50, 2]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10]),
+    })
+    expect(Array.from(values), 'a later feature can correct an earlier one').toEqual([2])
+  })
+
+  it('keeps a value when a nearer feature at the grid point has an empty value', () => {
+    const values = gridValues({
+      geoJson: points([11.000000001, 50, 7], [11, 50, NaN]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
+    })
+    expect(values[1], 'the empty value would leave a hole').toBe(7)
   })
 })
 
@@ -325,6 +409,43 @@ describe('heatmapPixels', () => {
   const redOf = ({ pixels }: { pixels: Uint8ClampedArray }) => pixels.filter((_, k) => k % 4 === 0)
   const redNorthEastOfTen = ({ pixels, width }: { pixels: Uint8ClampedArray; width: number }) =>
     pixels[(7 * width + 8) * 4]
+
+  it('adds no row for a coordinate with float noise, without a grid', () => {
+    const withoutGrid = { ...options, grid: undefined }
+    const noisy = heatmapPixels({
+      ...withoutGrid,
+      geoJson: points([1, 51, 5], [2, 51.0000000001, 6], [1, 52, 9], [2, 52, 10]),
+    })!
+    expect(noisy.height, 'one cell of 4 pixels between 51 and 52, not a third row').toBe(4)
+  })
+
+  it('gives no image for one real row that float noise split in two', () => {
+    const image = heatmapPixels({
+      ...options,
+      grid: undefined,
+      geoJson: points([1, 50, 5], [2, 50.0000000001, 6]),
+    })
+    expect(image, 'the image would be 1e-10° high').toBeNull()
+  })
+
+  it('still draws when one feature has a coordinate that is not a finite number', () => {
+    const image = heatmapPixels({
+      ...options,
+      grid: undefined,
+      geoJson: points([1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10], [1, NaN, 7]),
+    })
+    expect(image?.height, 'a coordinate that is not a finite number must not break the axis').toBe(4)
+  })
+
+  it('merges near-equal values of a given grid into one grid point', () => {
+    const merged = heatmapPixels({
+      ...options,
+      grid: { ...options.grid, latitudes: [50, 50.0000000001, 51, 52, 53, 54] },
+    })!
+    expect(merged.height, 'the same 4 cells as the grid without the noisy latitude').toBe(
+      heatmapPixels(options)!.height,
+    )
+  })
 
   it('spans the grid, from south-west to north-east, at 4 pixels per cell', () => {
     const image = heatmapPixels(options)!
