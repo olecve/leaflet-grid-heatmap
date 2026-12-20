@@ -105,8 +105,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     grid point counts.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade. The switcher
-  puts the overlays in a pane of its own, above the overlay pane, and blends them with `plus-lighter`, so two frames
-  halfway through a fade add up to one whole frame.
+  shows the overlays in a pane of its own, `switcher.pane`, and blends them with `plus-lighter`, so two frames halfway
+  through a fade add up to one whole frame. The pane is above the overlay pane. To draw the frames below other layers,
+  set `switcher.pane.style.zIndex`. A removed frame gets its own pane back.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON

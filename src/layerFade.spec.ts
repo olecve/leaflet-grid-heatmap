@@ -3,26 +3,45 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FADE_MS, FADING_FRAME_CLASS, createFrameSwitcher } from './layerFade.js'
 
-function createMap() {
+type FakeLayer = ReturnType<typeof createLayer>
+
+function createMap({ hasView = true } = {}) {
   const layers = new Set<L.Layer>()
   const panes = new Map<string, HTMLElement>()
+  const waiting: FakeLayer[] = []
   return {
     panes,
+    setView: () => waiting.splice(0).forEach(layer => layer.fire('add')),
     createPane: vi.fn((name: string) => {
       const pane = document.createElement('div')
       panes.set(name, pane)
       return pane
     }),
     hasLayer: vi.fn((layer: L.Layer) => layers.has(layer)),
-    addLayer: vi.fn((layer: L.Layer) => layers.add(layer)),
+    addLayer: vi.fn((layer: L.Layer) => {
+      layers.add(layer)
+      if (hasView) (layer as unknown as FakeLayer).fire('add')
+      else waiting.push(layer as unknown as FakeLayer)
+    }),
     removeLayer: vi.fn((layer: L.Layer) => layers.delete(layer)),
   }
 }
 
 function createLayer() {
   const element = document.createElement('img')
+  const handlers = new Map<string, (() => void)[]>()
+  let added = false
   const layer = {
     options: {} as L.ImageOverlayOptions,
+    once: vi.fn((event: string, handler: () => void) => {
+      handlers.set(event, [...(handlers.get(event) ?? []), handler])
+    }),
+    fire: (event: string) => {
+      if (event === 'add') added = true
+      const waiting = handlers.get(event) ?? []
+      handlers.delete(event)
+      waiting.forEach(handler => handler())
+    },
     opacity: 1,
     fadingWhenOpacitySet: [] as boolean[],
     setOpacity: vi.fn((opacity: number) => {
@@ -31,7 +50,8 @@ function createLayer() {
       element.style.opacity = String(opacity)
     }),
     addTo: vi.fn((map: ReturnType<typeof createMap>) => map.addLayer(layer as unknown as L.Layer)),
-    getElement: () => element,
+    getElement: () => (added ? element : undefined),
+    image: element,
   }
   return layer
 }
@@ -80,10 +100,10 @@ describe('createFrameSwitcher', () => {
   it('gives every frame the fade class, the first one too, so that it fades out on the next step', () => {
     const { switcher, first, second } = setUp()
     switcher.show(asLayer(first))
-    expect(first.getElement().classList.contains(FADING_FRAME_CLASS)).toBe(true)
+    expect(first.image.classList.contains(FADING_FRAME_CLASS)).toBe(true)
 
     switcher.show(asLayer(second))
-    expect(second.getElement().classList.contains(FADING_FRAME_CLASS)).toBe(true)
+    expect(second.image.classList.contains(FADING_FRAME_CLASS)).toBe(true)
   })
 
   it('sets no inline transition, so that Leaflet moves the image at once after a zoom', () => {
@@ -92,7 +112,7 @@ describe('createFrameSwitcher', () => {
     switcher.show(asLayer(second))
 
     expect(
-      [first.getElement().style.transition, second.getElement().style.transition],
+      [first.image.style.transition, second.image.style.transition],
       'an inline transform transition makes the image ease back after the zoom has ended',
     ).toEqual(['', ''])
   })
@@ -141,7 +161,7 @@ describe('createFrameSwitcher', () => {
 
     expect(first.opacity).toBe(1)
     expect(first.fadingWhenOpacitySet.at(-1), 'with the class on, the frame would fade up from 0').toBe(false)
-    expect(first.getElement().classList.contains(FADING_FRAME_CLASS), 'it fades out on the next step').toBe(true)
+    expect(first.image.classList.contains(FADING_FRAME_CLASS), 'it fades out on the next step').toBe(true)
   })
 
   it('applies opacity 1 to a fading-out frame that comes back before the fade class goes back on', () => {
@@ -149,7 +169,7 @@ describe('createFrameSwitcher', () => {
     switcher.show(asLayer(first))
     switcher.show(null)
     const flush = vi.spyOn(window, 'getComputedStyle')
-    const addClass = vi.spyOn(first.getElement().classList, 'add')
+    const addClass = vi.spyOn(first.image.classList, 'add')
 
     switcher.show(asLayer(first))
 
@@ -218,7 +238,7 @@ describe('createFrameSwitcher', () => {
     expect(pane.style.isolation, 'the frames would add up with the layers below the pane').toBe('isolate')
     for (const layer of [first, second]) {
       expect(layer.options.pane).toBe(paneName)
-      expect(layer.getElement().style.mixBlendMode).toBe('plus-lighter')
+      expect(layer.image.style.mixBlendMode).toBe('plus-lighter')
     }
   })
 
@@ -238,5 +258,35 @@ describe('createFrameSwitcher', () => {
 
     expect(map.hasLayer(asLayer(first)), 'added up with the new frame, it would make the map too bright').toBe(false)
     expect(map.hasLayer(asLayer(second))).toBe(true)
+  })
+
+  it('blends a frame shown before the map has a view, once Leaflet adds its image', () => {
+    const map = createMap({ hasView: false })
+    const switcher = createFrameSwitcher(asMap(map))
+    const first = createLayer()
+
+    switcher.show(asLayer(first))
+    map.setView()
+
+    expect(first.image.style.mixBlendMode, 'its crossfades would go pale').toBe('plus-lighter')
+  })
+
+  it('gives each frame its own pane back when it removes the frame', () => {
+    const { switcher, first, second } = setUp()
+    first.options.pane = 'myPane'
+    second.options.pane = 'otherPane'
+
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    vi.advanceTimersByTime(FADE_MS)
+    expect(first.options.pane, 'the pane of the switcher exists only on its map').toBe('myPane')
+
+    switcher.clear()
+    expect(second.options.pane).toBe('otherPane')
+  })
+
+  it('gives its pane, so the frames can go below other layers', () => {
+    const { map, switcher } = setUp()
+    expect(switcher.pane).toBe([...map.panes.values()][0])
   })
 })

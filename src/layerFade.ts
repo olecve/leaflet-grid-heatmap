@@ -16,29 +16,43 @@ function flushPendingStyles(element: HTMLElement) {
 let switcherCount = 0
 
 /**
- * The frames go into a pane of their own, above the overlay pane. The first frame, and any frame after an empty one, show at once. clear() removes every frame of this switcher at
- * once, the ones that still fade out too.
+ * The frames go into the pane of this switcher, above the overlay pane, while it shows them. The first frame, and any
+ * frame after an empty one, show at once. clear() removes every frame of this switcher at once, the ones that still fade
+ * out too.
  */
 export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   const pendingRemovals = new Map<L.ImageOverlay, ReturnType<typeof setTimeout>>()
   const paneName = `grid-heatmap-frames-${++switcherCount}`
   // The frames blend only with each other here, not with the layers below the pane.
-  map.createPane(paneName).style.isolation = 'isolate'
+  const pane = map.createPane(paneName)
+  pane.style.isolation = 'isolate'
+  const panesBefore = new Map<L.ImageOverlay, string | undefined>()
 
   function addFrame(layer: L.ImageOverlay) {
+    panesBefore.set(layer, layer.options.pane)
     layer.options.pane = paneName
+    // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
+    layer.once('add', () => {
+      // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque
+      // frames at 0.5 cover only 75%, so the map goes pale halfway through each fade.
+      const element = layer.getElement()
+      if (element) element.style.mixBlendMode = 'plus-lighter'
+    })
     layer.addTo(map)
-    // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque frames
-    // at 0.5 cover only 75%, so the map goes pale halfway through each fade.
-    const element = layer.getElement()
-    if (element) element.style.mixBlendMode = 'plus-lighter'
+  }
+
+  function removeFrame(layer: L.ImageOverlay) {
+    map.removeLayer(layer)
+    // The pane exists only on this map, so the overlay could not be added anywhere else.
+    layer.options.pane = panesBefore.get(layer)
+    panesBefore.delete(layer)
   }
 
   function removeFadingFrames() {
     for (const layer of pendingRemovals.keys()) {
       cancelPendingRemoval(layer)
-      map.removeLayer(layer)
+      removeFrame(layer)
     }
   }
 
@@ -68,7 +82,7 @@ export function createFrameSwitcher(map: L.Map) {
       setTimeout(
         () => {
           pendingRemovals.delete(layer)
-          map.removeLayer(layer)
+          removeFrame(layer)
         },
         prefersReducedMotion() ? 0 : FADE_MS,
       ),
@@ -92,6 +106,7 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   return {
+    pane,
     show(layer: L.ImageOverlay | null) {
       if (layer === shown) return
       if (layer && shown) {
@@ -106,7 +121,7 @@ export function createFrameSwitcher(map: L.Map) {
     },
     clear() {
       removeFadingFrames()
-      if (shown) map.removeLayer(shown)
+      if (shown) removeFrame(shown)
       shown = null
     },
   }
