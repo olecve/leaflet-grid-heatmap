@@ -2,7 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
 import { finiteValue } from './finiteValue.js'
-import { axisOfCoordinates, nearestIndex } from './gridAxis.js'
+import { type GridAxis, axisOfCoordinates, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
@@ -30,8 +30,8 @@ export type HeatmapOptions<T> = {
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
   /**
-   * Without it, the axes are the coordinates of the features. Coordinates less than 0.00001° apart are one grid point,
-   * and a feature takes the grid point nearest to it.
+   * Without it, the axes are the coordinates of the features. A run of coordinates at most 0.00001° apart is one grid
+   * point, and a feature takes the grid point nearest to it.
    */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
@@ -72,12 +72,14 @@ export function heatmapPixels<T>({
   edgeFade = 0,
   emptyBorder = false,
 }: HeatmapOptions<T>): HeatmapPixels | null {
-  const longitudes = axisOfCoordinates(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
-  const latitudes = axisOfCoordinates(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
+  const longitudeAxis = axisOfCoordinates(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
+  const latitudeAxis = axisOfCoordinates(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
+  const longitudes = longitudeAxis.points
+  const latitudes = latitudeAxis.points
   if (longitudes.length < 2 || latitudes.length < 2) return null
   if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
 
-  const values = gridValues({ geoJson, getProperty, latitudes, longitudes })
+  const values = gridValues({ geoJson, getProperty, latitudes: latitudeAxis, longitudes: longitudeAxis })
   if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   const { min, max } = valueRange(values)
   if (!(max >= min)) return null
@@ -117,21 +119,25 @@ export function gridValues<T>({
 }: {
   geoJson: FeatureCollection<Point, T>
   getProperty: (properties: T) => number | string | null | undefined
-  latitudes: number[]
-  longitudes: number[]
+  latitudes: GridAxis
+  longitudes: GridAxis
 }): Float64Array {
-  const distances = new Float64Array(latitudes.length * longitudes.length).fill(Infinity)
-  const values = new Float64Array(latitudes.length * longitudes.length).fill(NaN)
+  const columns = longitudes.points.length
+  const distances = new Float64Array(latitudes.points.length * columns).fill(Infinity)
+  const values = new Float64Array(latitudes.points.length * columns).fill(NaN)
   for (const feature of geoJson.features) {
+    const value = finiteValue(getProperty(feature.properties))
+    if (Number.isNaN(value)) continue
     const [lon, lat] = feature.geometry.coordinates
     const row = nearestIndex(latitudes, lat)
     const column = nearestIndex(longitudes, lon)
     if (row === undefined || column === undefined) continue
-    const cell = row * longitudes.length + column
-    const distance = Math.abs(latitudes[row] - lat) + Math.abs(longitudes[column] - lon)
-    if (distance < distances[cell]) {
+    const cell = row * columns + column
+    const distance = Math.abs(latitudes.points[row] - lat) + Math.abs(longitudes.points[column] - lon)
+    // On a tie, the later feature wins, so a feature can correct an earlier one at the same place.
+    if (distance <= distances[cell]) {
       distances[cell] = distance
-      values[cell] = finiteValue(getProperty(feature.properties))
+      values[cell] = value
     }
   }
   return values

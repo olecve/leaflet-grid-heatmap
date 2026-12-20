@@ -2,6 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 import { describe, expect, it } from 'vitest'
 
+import { axisOfCoordinates } from './gridAxis.js'
 import {
   BandColor,
   MAX_LATITUDE,
@@ -83,8 +84,8 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10, 50, 1], [12, 50, 2], [11, 51, 3], [99, 50, 4]),
       getProperty: p => p.value,
-      latitudes: [50, 51],
-      longitudes: [10, 11, 12],
+      latitudes: axisOfCoordinates([50, 51]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
     })
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
   })
@@ -93,8 +94,8 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10.0000001, 50, 1], [11.000004, 50.000001, 2], [11.5, 50, 3]),
       getProperty: p => p.value,
-      latitudes: [50],
-      longitudes: [10, 11, 12],
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
     })
     expect(Array.from(values), 'the feature at 11.5 is between two grid points').toEqual([1, 2, NaN])
   })
@@ -106,8 +107,8 @@ describe('gridValues', () => {
       gridValues({
         geoJson: points(...features),
         getProperty: p => p.value,
-        latitudes: [50],
-        longitudes: [10, 11, 12],
+        latitudes: axisOfCoordinates([50]),
+        longitudes: axisOfCoordinates([10, 11, 12]),
       })[1]
     expect([valueAt11(near, off), valueAt11(off, near)], 'the last feature used to win').toEqual([2, 2])
   })
@@ -116,8 +117,8 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10, 50, Infinity], [11, 50, -Infinity], [12, 50, NaN], [13, 50, 0]),
       getProperty: p => p.value,
-      latitudes: [50],
-      longitudes: [10, 11, 12, 13],
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12, 13]),
     })
     expect(Array.from(values), 'an Infinity would stretch a count of thresholds to nothing').toEqual([NaN, NaN, NaN, 0])
   })
@@ -126,10 +127,45 @@ describe('gridValues', () => {
     const values = gridValues({
       geoJson: points([10, 50, 1]),
       getProperty: () => null,
-      latitudes: [50],
-      longitudes: [10],
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10]),
     })
     expect(Array.from(values)).toEqual([NaN])
+  })
+
+  it('puts a feature anywhere in a merged run of coordinates on the grid point of the run', () => {
+    const values = gridValues({
+      geoJson: points([10, 51.000016, 7]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([51, 51.000008, 51.000016, 52]),
+      longitudes: axisOfCoordinates([10, 11]),
+    })
+    expect(Array.from(values), 'the run is 0.000016° wide, more than the snap from its first point').toEqual([
+      7,
+      NaN,
+      NaN,
+      NaN,
+    ])
+  })
+
+  it('keeps the later of two features at the same place', () => {
+    const values = gridValues({
+      geoJson: points([10, 50, 1], [10, 50, 2]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10]),
+    })
+    expect(Array.from(values), 'a later feature can correct an earlier one').toEqual([2])
+  })
+
+  it('keeps a value when a nearer feature at the grid point has an empty value', () => {
+    const values = gridValues({
+      geoJson: points([11.000000001, 50, 7], [11, 50, NaN]),
+      getProperty: p => p.value,
+      latitudes: axisOfCoordinates([50]),
+      longitudes: axisOfCoordinates([10, 11, 12]),
+    })
+    expect(values[1], 'the empty value would leave a hole').toBe(7)
   })
 })
 
