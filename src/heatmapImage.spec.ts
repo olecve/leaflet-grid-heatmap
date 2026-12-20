@@ -89,14 +89,27 @@ describe('gridValues', () => {
     expect(Array.from(values)).toEqual([1, NaN, 2, NaN, 3, NaN])
   })
 
-  it('puts a feature within 1% of a step of a grid point on that point', () => {
+  it('puts a feature within 0.00001° of a grid point on that point', () => {
     const values = gridValues({
-      geoJson: points([10.0000001, 50, 1], [11.004, 50, 2], [11.5, 50, 3]),
+      geoJson: points([10.0000001, 50, 1], [11.000004, 50.000001, 2], [11.5, 50, 3]),
       getProperty: p => p.value,
       latitudes: [50],
       longitudes: [10, 11, 12],
     })
     expect(Array.from(values), 'the feature at 11.5 is between two grid points').toEqual([1, 2, NaN])
+  })
+
+  it('keeps the feature nearest to a grid point, in any order of the features', () => {
+    const near = [11, 50, 2] as [number, number, number]
+    const off = [11.000005, 50, 99] as [number, number, number]
+    const valueAt11 = (...features: [number, number, number][]) =>
+      gridValues({
+        geoJson: points(...features),
+        getProperty: p => p.value,
+        latitudes: [50],
+        longitudes: [10, 11, 12],
+      })[1]
+    expect([valueAt11(near, off), valueAt11(off, near)], 'the last feature used to win').toEqual([2, 2])
   })
 
   it('empties a value that is not a finite number', () => {
@@ -343,6 +356,34 @@ describe('heatmapPixels', () => {
       geoJson: points([1, 51, 5], [2, 51.0000000001, 6], [1, 52, 9], [2, 52, 10]),
     })!
     expect(noisy.height, 'one cell of 4 pixels between 51 and 52, not a third row').toBe(4)
+  })
+
+  it('gives no image for one real row that float noise split in two', () => {
+    const image = heatmapPixels({
+      ...options,
+      grid: undefined,
+      geoJson: points([1, 50, 5], [2, 50.0000000001, 6]),
+    })
+    expect(image, 'the image would be 1e-10° high').toBeNull()
+  })
+
+  it('still draws when one feature has a coordinate that is not a finite number', () => {
+    const image = heatmapPixels({
+      ...options,
+      grid: undefined,
+      geoJson: points([1, 51, 5], [2, 51, 6], [1, 52, 9], [2, 52, 10], [1, NaN, 7]),
+    })
+    expect(image?.height, 'a NaN made the tolerance NaN, so the axis shrank to one point').toBe(4)
+  })
+
+  it('merges near-equal values of a given grid into one grid point', () => {
+    const merged = heatmapPixels({
+      ...options,
+      grid: { ...options.grid, latitudes: [50, 50.0000000001, 51, 52, 53, 54] },
+    })!
+    expect(merged.height, 'the same 4 cells as the grid without the noisy latitude').toBe(
+      heatmapPixels(options)!.height,
+    )
   })
 
   it('spans the grid, from south-west to north-east, at 4 pixels per cell', () => {

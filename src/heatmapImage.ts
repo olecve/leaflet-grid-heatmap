@@ -2,7 +2,7 @@ import { FeatureCollection, Point } from 'geojson'
 import L from 'leaflet'
 
 import { finiteValue } from './finiteValue.js'
-import { axisOfCoordinates, nearestIndex, snapTolerance, sortedUnique } from './gridAxis.js'
+import { axisOfCoordinates, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
 const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
@@ -30,8 +30,8 @@ export type HeatmapOptions<T> = {
   thresholds: number | number[]
   bandColor: (threshold: number) => BandColor
   /**
-   * Without it, the axes are the coordinates of the features. A coordinate within 1% of the largest grid step of a grid
-   * point is on that point.
+   * Without it, the axes are the coordinates of the features. Coordinates less than 0.00001° apart are one grid point,
+   * and a feature takes the grid point nearest to it.
    */
   grid?: { latitudes: number[]; longitudes: number[] }
   /**
@@ -72,12 +72,8 @@ export function heatmapPixels<T>({
   edgeFade = 0,
   emptyBorder = false,
 }: HeatmapOptions<T>): HeatmapPixels | null {
-  const longitudes = grid
-    ? sortedUnique(grid.longitudes)
-    : axisOfCoordinates(geoJson.features.map(f => f.geometry.coordinates[0]))
-  const latitudes = grid
-    ? sortedUnique(grid.latitudes)
-    : axisOfCoordinates(geoJson.features.map(f => f.geometry.coordinates[1]))
+  const longitudes = axisOfCoordinates(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
+  const latitudes = axisOfCoordinates(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
   if (longitudes.length < 2 || latitudes.length < 2) return null
   if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
 
@@ -124,15 +120,18 @@ export function gridValues<T>({
   latitudes: number[]
   longitudes: number[]
 }): Float64Array {
-  const columnTolerance = snapTolerance(longitudes)
-  const rowTolerance = snapTolerance(latitudes)
+  const distances = new Float64Array(latitudes.length * longitudes.length).fill(Infinity)
   const values = new Float64Array(latitudes.length * longitudes.length).fill(NaN)
   for (const feature of geoJson.features) {
     const [lon, lat] = feature.geometry.coordinates
-    const row = nearestIndex(latitudes, lat, rowTolerance)
-    const column = nearestIndex(longitudes, lon, columnTolerance)
-    if (row !== undefined && column !== undefined) {
-      values[row * longitudes.length + column] = finiteValue(getProperty(feature.properties))
+    const row = nearestIndex(latitudes, lat)
+    const column = nearestIndex(longitudes, lon)
+    if (row === undefined || column === undefined) continue
+    const cell = row * longitudes.length + column
+    const distance = Math.abs(latitudes[row] - lat) + Math.abs(longitudes[column] - lon)
+    if (distance < distances[cell]) {
+      distances[cell] = distance
+      values[cell] = finiteValue(getProperty(feature.properties))
     }
   }
   return values
