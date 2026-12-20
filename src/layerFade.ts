@@ -13,40 +13,55 @@ function flushPendingStyles(element: HTMLElement) {
   void getComputedStyle(element).opacity
 }
 
-let switcherCount = 0
+// Above the tile pane at 200 and below the overlay pane at 400, so borders and other vectors draw over the data.
+const FRAME_PANE_Z_INDEX = '350'
+
+// A counter of the module would start again after a hot reload, and Leaflet would replace a pane of the same name.
+function freePaneName(map: L.Map): string {
+  let number = 1
+  while (map.getPane(`grid-heatmap-frames-${number}`)) number++
+  return `grid-heatmap-frames-${number}`
+}
 
 /**
- * The frames go into the pane of this switcher, above the overlay pane, while it shows them. The first frame, and any
+ * The frames go into the pane of this switcher, below the overlay pane, while it shows them. The first frame, and any
  * frame after an empty one, show at once. clear() removes every frame of this switcher at once, the ones that still fade
  * out too.
  */
 export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   const pendingRemovals = new Map<L.ImageOverlay, ReturnType<typeof setTimeout>>()
-  const paneName = `grid-heatmap-frames-${++switcherCount}`
-  // The frames blend only with each other here, not with the layers below the pane.
+  const paneName = freePaneName(map)
   const pane = map.createPane(paneName)
+  // The frames blend only with each other here, not with the layers below the pane.
   pane.style.isolation = 'isolate'
-  const panesBefore = new Map<L.ImageOverlay, string | undefined>()
+  pane.style.zIndex = FRAME_PANE_Z_INDEX
+  const movedFrames = new Map<L.ImageOverlay, { paneBefore: string | undefined; blend: () => void }>()
 
   function addFrame(layer: L.ImageOverlay) {
-    panesBefore.set(layer, layer.options.pane)
-    layer.options.pane = paneName
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
-    layer.once('add', () => {
+    const blend = () => {
+      layer.off('add', blend)
       // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque
       // frames at 0.5 cover only 75%, so the map goes pale halfway through each fade.
       const element = layer.getElement()
       if (element) element.style.mixBlendMode = 'plus-lighter'
-    })
+    }
+    movedFrames.set(layer, { paneBefore: layer.options.pane, blend })
+    layer.options.pane = paneName
+    layer.on('add', blend)
     layer.addTo(map)
   }
 
   function removeFrame(layer: L.ImageOverlay) {
     map.removeLayer(layer)
-    // The pane exists only on this map, so the overlay could not be added anywhere else.
-    layer.options.pane = panesBefore.get(layer)
-    panesBefore.delete(layer)
+    const moved = movedFrames.get(layer)
+    if (!moved) return
+    movedFrames.delete(layer)
+    // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
+    layer.off('add', moved.blend)
+    layer.getElement()?.style.removeProperty('mix-blend-mode')
+    layer.options.pane = moved.paneBefore
   }
 
   function removeFadingFrames() {

@@ -12,6 +12,7 @@ function createMap({ hasView = true } = {}) {
   return {
     panes,
     setView: () => waiting.splice(0).forEach(layer => layer.fire('add')),
+    getPane: (name: string) => panes.get(name),
     createPane: vi.fn((name: string) => {
       const pane = document.createElement('div')
       panes.set(name, pane)
@@ -33,14 +34,19 @@ function createLayer() {
   let added = false
   const layer = {
     options: {} as L.ImageOverlayOptions,
-    once: vi.fn((event: string, handler: () => void) => {
+    on: (event: string, handler: () => void) => {
       handlers.set(event, [...(handlers.get(event) ?? []), handler])
-    }),
+    },
+    off: (event: string, handler: () => void) => {
+      handlers.set(
+        event,
+        (handlers.get(event) ?? []).filter(other => other !== handler),
+      )
+    },
+    handlerCount: (event: string) => (handlers.get(event) ?? []).length,
     fire: (event: string) => {
       if (event === 'add') added = true
-      const waiting = handlers.get(event) ?? []
-      handlers.delete(event)
-      waiting.forEach(handler => handler())
+      ;[...(handlers.get(event) ?? [])].forEach(handler => handler())
     },
     opacity: 1,
     fadingWhenOpacitySet: [] as boolean[],
@@ -288,5 +294,53 @@ describe('createFrameSwitcher', () => {
   it('gives its pane, so the frames can go below other layers', () => {
     const { map, switcher } = setUp()
     expect(switcher.pane).toBe([...map.panes.values()][0])
+  })
+
+  it('draws the frames below the overlay pane and above the tiles', () => {
+    const { switcher } = setUp()
+    expect(switcher.pane.style.zIndex, 'borders drawn over the data would go under it').toBe('350')
+  })
+
+  it('takes a free pane name when one is already on the map', () => {
+    const map = createMap()
+    map.createPane('grid-heatmap-frames-1')
+    createFrameSwitcher(asMap(map))
+    expect([...map.panes.keys()], 'Leaflet would replace the pane of the same name').toEqual([
+      'grid-heatmap-frames-1',
+      'grid-heatmap-frames-2',
+    ])
+  })
+
+  it('leaves the pane of an overlay that was on the map before it showed it', () => {
+    const { map, switcher, first, second } = setUp()
+    first.options.pane = 'overlayPane'
+    map.addLayer(asLayer(first))
+
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    vi.advanceTimersByTime(FADE_MS)
+
+    expect(first.options.pane, 'Leaflet throws when it adds a layer with no pane').toBe('overlayPane')
+  })
+
+  it('gives a removed frame normal blending back, so it does not add up with the tiles elsewhere', () => {
+    const { switcher, first } = setUp()
+
+    switcher.show(asLayer(first))
+    switcher.clear()
+
+    expect(first.image.style.mixBlendMode).toBe('')
+  })
+
+  it('drops the blend of a frame removed before the map has a view', () => {
+    const switcher = createFrameSwitcher(asMap(createMap({ hasView: false })))
+    const first = createLayer()
+
+    switcher.show(asLayer(first))
+    switcher.clear()
+    first.fire('add')
+
+    expect(first.image.style.mixBlendMode, 'added to another map, it would add up with the tiles').toBe('')
+    expect(first.handlerCount('add')).toBe(0)
   })
 })
