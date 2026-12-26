@@ -781,7 +781,7 @@ describe('createFrameSwitcher', () => {
     it('but not in a hidden tab', () => {
       const { map, switcher, first, second } = setUp()
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-      const decode = decodeLater(second)
+      decodeLater(second)
       switcher.show(asLayer(first))
 
       switcher.show(asLayer(second))
@@ -792,7 +792,6 @@ describe('createFrameSwitcher', () => {
       ).not.toHaveBeenCalled()
       expect(map.hasLayer(asLayer(first))).toBe(false)
       expect(second.options.opacity).toBe(1)
-      void decode
     })
   })
 })
