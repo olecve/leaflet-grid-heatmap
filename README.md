@@ -120,7 +120,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   matches the polygons. The polygons use the axes as given, so give both the same grid, without coordinates 0.00001° or
   less apart. Polygons have no edge fade, so they stop at the edges of the grid. Exterior rings run counterclockwise and
   holes clockwise, as RFC 7946 asks, for any order of the axes. d3-geo expects the opposite order, so reverse each ring
-  before you draw the polygons with it. An axis with fewer than 2 points gives no polygons.
+  before you draw the polygons with it. `values` must have one row for each latitude and one value in each row for each
+  longitude, or the function throws a `RangeError` that names the first row that does not match. Once it matches, an
+  axis with fewer than 2 points gives no polygons.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License
