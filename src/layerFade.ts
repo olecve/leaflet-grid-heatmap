@@ -3,6 +3,7 @@ import L from 'leaflet'
 export const FADE_MS = 500
 // Each fast step keeps a share of every frame that fades out, so without a limit the frames would pile up.
 const MAX_FRAMES = 3
+const MAX_DECODE_WAIT_MS = FADE_MS / 2
 
 function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -32,8 +33,9 @@ export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   // The shown frame and the frames that still fade out.
   const frames = new Set<L.ImageOverlay>()
-  // A crossfade that waits for its image to decode starts only if no later step came.
-  let lastStep = 0
+  // The new frame that waits at opacity 0 for its image to decode, and the timer that ends the wait.
+  let waiting: L.ImageOverlay | null = null
+  let waitLimit: ReturnType<typeof setTimeout> | undefined
   const fades = new Map<
     L.ImageOverlay,
     { animation: Animation; from: number; to: number; fallback: ReturnType<typeof setTimeout> }
@@ -155,7 +157,7 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
-    lastStep++
+    stopWaiting()
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
@@ -164,8 +166,18 @@ export function createFrameSwitcher(map: L.Map) {
     frames.add(layer)
   }
 
+  function stopWaiting() {
+    clearTimeout(waitLimit)
+    waitLimit = undefined
+    waiting = null
+  }
+
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    const step = ++lastStep
+    if (layer !== null && layer === waiting) return
+    // The frame that waited before this step never showed, so it is still at 0.
+    const replaced = waiting
+    waiting = null
+    if (replaced && isOwnFrameOnMap(replaced)) removeFrame(replaced)
     const isNewFrame = layer !== null && !isOwnFrameOnMap(layer)
     if (layer) {
       if (isNewFrame) takeFrame(layer, 0)
@@ -175,17 +187,26 @@ export function createFrameSwitcher(map: L.Map) {
     }
     const image = layer?.getElement()
     if (!isNewFrame || !(image instanceof HTMLImageElement) || typeof image.decode !== 'function') {
+      stopWaiting()
       startCrossfade(layer)
       return
     }
     // A new image draws nothing until the browser decodes it, so a fade before that would dim the map.
-    image
-      .decode()
-      .catch(() => {})
-      .then(() => {
-        // A later step, clear() or other code may have taken over while the image decoded.
-        if (step === lastStep && isOwnFrameOnMap(layer!)) startCrossfade(layer)
-      })
+    waiting = layer
+    // Steps that come faster than the images decode would each replace the wait, and playback would stop on the old
+    // frame. So the wait ends in time, counted from its start, and a later step does not move that.
+    waitLimit ??= setTimeout(startWaitingCrossfade, MAX_DECODE_WAIT_MS)
+    const onDecoded = () => {
+      if (waiting === layer) startWaitingCrossfade()
+    }
+    image.decode().then(onDecoded, onDecoded)
+  }
+
+  function startWaitingCrossfade() {
+    const layer = waiting
+    stopWaiting()
+    // Other code may have removed the frame while its image decoded.
+    if (layer && isOwnFrameOnMap(layer)) startCrossfade(layer)
   }
 
   function startCrossfade(layer: L.ImageOverlay | null) {
@@ -212,7 +233,7 @@ export function createFrameSwitcher(map: L.Map) {
       shown = layer
     },
     clear() {
-      lastStep++
+      stopWaiting()
       for (const frame of [...frames]) removeFrame(frame)
       shown = null
     },

@@ -699,5 +699,66 @@ describe('createFrameSwitcher', () => {
       expect(decode, 'its image is decoded already').not.toHaveBeenCalled()
       expect(first.lastFade().keyframes).toEqual([0.5, 1])
     })
+
+    it('and keeps waiting when the waiting frame is shown again', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(second))
+      await settle()
+      expect(second.animations, 'a fade next to a blank image would dim the map').toEqual([])
+
+      decode.decoded()
+      await settle()
+      expect(second.lastFade().keyframes).toEqual([0, 1])
+    })
+
+    it('and waits again for a frame that a later step replaced, when it is shown again', async () => {
+      const { map, switcher, first, second } = setUp()
+      const third = createLayer()
+      switcher.show(asLayer(first))
+      decodeLater(second)
+      decodeLater(third)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(third))
+      expect(map.hasLayer(asLayer(second)), 'a frame that waited and never showed goes at once').toBe(false)
+      const decode = decodeLater(second)
+      switcher.show(asLayer(second))
+      await settle()
+
+      expect(map.hasLayer(asLayer(third))).toBe(false)
+      expect(second.animations).toEqual([])
+      decode.decoded()
+      await settle()
+      expect(second.lastFade().keyframes).toEqual([0, 1])
+    })
+
+    it('but at most half the fade, so steps faster than the decoding do not stop playback', async () => {
+      const { map, switcher, first } = setUp()
+      const layers = [createLayer(), createLayer(), createLayer()]
+      layers.forEach(layer => decodeLater(layer))
+      switcher.show(asLayer(first))
+
+      for (const layer of layers) {
+        switcher.show(asLayer(layer))
+        vi.advanceTimersByTime(FADE_MS / 10)
+      }
+      expect(first.animations, 'the wait still runs after 3 steps 50 ms apart').toEqual([])
+      vi.advanceTimersByTime(FADE_MS / 5)
+      await settle()
+
+      const last = layers.at(-1)!
+      expect([first.lastFade().keyframes, last.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+      expect(
+        [first, ...layers].map(layer => map.hasLayer(asLayer(layer))),
+        'only the last of the frames that waited stays',
+      ).toEqual([true, false, false, true])
+    })
   })
 })
