@@ -1,12 +1,13 @@
 ---
 id: TASK-17
 title: Throw from createThresholdContours when values do not match the axes
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26T11:47:40Z'
-updated_date: '2026-12-26T16:52:39Z'
+updated_date: '2026-12-26T17:00:06Z'
 field_updated_at:
   content: '2026-12-26T16:52:39.551Z'
+  status: '2026-12-26T17:00:06.598Z'
 labels:
   - review
 milestone: m-0
@@ -17,6 +18,9 @@ ordinal: 1000
 workflow_history:
   - at: '2026-12-26T11:47:41Z'
     status: To Do
+  - at: '2026-12-26T17:00:06Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description

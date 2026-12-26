@@ -168,4 +168,40 @@ describe('createThresholdContours', () => {
       expect(signedArea(hole)).toBeLessThan(0)
     })
   })
+
+  describe('throws a RangeError when values do not match the axes', () => {
+    const latitudes = [10, 20, 30]
+    const longitudes = [1, 2, 3, 4]
+
+    it('for a wrong number of rows', () => {
+      const values = [
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+      ]
+
+      expect(
+        () => createThresholdContours({ latitudes, longitudes, values, thresholds: [1] }),
+        'a missing row would shift the contours with no error',
+      ).toThrow(new RangeError('values must have 3 rows of 4 values, one row for each latitude, but it has 2 rows'))
+    })
+
+    it('for a short row, naming the first one', () => {
+      const values = [
+        [0, 0, 0, 0],
+        [0, 0, 0],
+        [0, 0],
+      ]
+
+      expect(
+        () => createThresholdContours({ latitudes, longitudes, values, thresholds: [1] }),
+        'a short row would turn into 0s and shift every row after it',
+      ).toThrow(new RangeError('values must have 3 rows of 4 values, one row for each latitude, but row 1 has 3'))
+    })
+
+    it('also when an axis has too few points to draw', () => {
+      expect(() => createThresholdContours({ latitudes: [10], longitudes, values: [], thresholds: [1] })).toThrow(
+        RangeError,
+      )
+    })
+  })
 })
