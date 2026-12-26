@@ -98,11 +98,11 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one over 500 ms. A frame fades in to the opacity that its overlay has when the switcher takes it: 1 unless the overlay
   was made with another, for example `L.imageOverlay(url, bounds, { opacity: 0.7 })`. A later `setOpacity` on an overlay
-  the switcher holds is not kept: it goes when the frame fades. The first one shows at once. When the user prefers
+  the switcher holds is not kept: it goes when the frame fades. The first frame shows at once. When the user prefers
   reduced motion, the tab is hidden, or the browser has no Web Animations API, the frames switch without a fade. The
   switcher shows the overlays in a pane of its own, `switcher.pane`, and blends them with `plus-lighter`. Each fade
   starts where its frame is, so the frames of the switcher add up to one frame all through a fade, and its strength
-  moves straight from the opacity of the old overlay to that of the new one, also when the steps come faster than the
+  moves straight from its value at the step to the opacity of the new overlay, also when the steps come faster than the
   fade. The pane has a z-index of 350, between the tiles and the overlay pane, so vectors draw over the data. To change
   that, set `switcher.pane.style.zIndex`. A frame that the switcher added gets its own pane, blending and opacity back
   when it goes. A frame that other code removes is no longer the switcher's. On steps faster than the fade, at most 3

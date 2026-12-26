@@ -131,7 +131,7 @@ export function createFrameSwitcher(map: L.Map) {
       return
     }
     // The fades of one step start together, last as long, and each starts where its frame is now, so the sum of the
-    // opacities moves straight from the old frame's opacity to the new one's.
+    // opacities moves straight from its value now to the opacity of the new frame.
     const animation = element.animate([{ opacity: from }, { opacity: to }], { duration: FADE_MS, easing: 'linear' })
     const end = () => {
       // A finish event can come after the fade was stopped and the frame was shown again.
