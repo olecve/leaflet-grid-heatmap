@@ -173,7 +173,6 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    if (layer !== null && layer === waiting) return
     // The frame that waited before this step never showed, so it is still at 0.
     const replaced = waiting
     waiting = null
@@ -186,7 +185,8 @@ export function createFrameSwitcher(map: L.Map) {
       frames.add(layer)
     }
     const image = layer?.getElement()
-    if (!isNewFrame || !(image instanceof HTMLImageElement) || typeof image.decode !== 'function') {
+    // A hidden tab fades nothing, and it would stretch the time limit of the wait.
+    if (!isNewFrame || !(image instanceof HTMLImageElement) || typeof image.decode !== 'function' || document.hidden) {
       stopWaiting()
       startCrossfade(layer)
       return
@@ -199,7 +199,11 @@ export function createFrameSwitcher(map: L.Map) {
     const onDecoded = () => {
       if (waiting === layer) startWaitingCrossfade()
     }
-    image.decode().then(onDecoded, onDecoded)
+    // A broken image is complete, and shows as nothing anyway. One that loads a new URL is not, so it waits on.
+    const onFailed = () => {
+      if (image.complete) onDecoded()
+    }
+    image.decode().then(onDecoded, onFailed)
   }
 
   function startWaitingCrossfade() {

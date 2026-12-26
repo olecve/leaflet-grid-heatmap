@@ -641,6 +641,7 @@ describe('createFrameSwitcher', () => {
       const { switcher, first, second } = setUp()
       switcher.show(asLayer(first))
       const decode = decodeLater(second)
+      vi.spyOn(second.image, 'complete', 'get').mockReturnValue(true)
 
       switcher.show(asLayer(second))
       decode.failed()
@@ -759,6 +760,39 @@ describe('createFrameSwitcher', () => {
         [first, ...layers].map(layer => map.hasLayer(asLayer(layer))),
         'only the last of the frames that waited stays',
       ).toEqual([true, false, false, true])
+    })
+
+    it('and waits on when the decode fails because the image loads a new URL', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+      vi.spyOn(second.image, 'complete', 'get').mockReturnValue(false)
+
+      switcher.show(asLayer(second))
+      decode.failed()
+      await settle()
+      expect(second.animations, 'the image of the new URL has not loaded yet').toEqual([])
+
+      vi.advanceTimersByTime(FADE_MS / 2)
+      await settle()
+      expect(second.lastFade().keyframes, 'the time limit still ends the wait').toEqual([0, 1])
+    })
+
+    it('but not in a hidden tab', () => {
+      const { map, switcher, first, second } = setUp()
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      const decode = decodeLater(second)
+      switcher.show(asLayer(first))
+
+      switcher.show(asLayer(second))
+
+      expect(
+        second.image.decode,
+        'nothing fades there, and the tab would stretch the time limit',
+      ).not.toHaveBeenCalled()
+      expect(map.hasLayer(asLayer(first))).toBe(false)
+      expect(second.options.opacity).toBe(1)
+      void decode
     })
   })
 })
