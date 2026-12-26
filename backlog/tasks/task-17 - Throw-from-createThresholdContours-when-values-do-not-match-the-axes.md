@@ -1,13 +1,13 @@
 ---
 id: TASK-17
 title: Throw from createThresholdContours when values do not match the axes
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-26T11:47:40Z'
-updated_date: '2026-12-26T17:00:06Z'
+updated_date: '2026-12-26T17:01:18Z'
 field_updated_at:
-  content: '2026-12-26T16:52:39.551Z'
-  status: '2026-12-26T17:00:06.598Z'
+  status: '2026-12-26T17:01:18.693Z'
+  content: '2026-12-26T17:01:18.693Z'
 labels:
   - review
 milestone: m-0
@@ -21,6 +21,10 @@ workflow_history:
   - at: '2026-12-26T17:00:06Z'
     from: To Do
     status: In Progress
+  - at: '2026-12-26T17:01:18Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [1, 2, 3, 4]}
 ---
 
 ## Description
@@ -31,8 +35,14 @@ Nothing checks that `values` has `latitudes.length` rows of `longitudes.length` 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 values.length !== latitudes.length, or any row length !== longitudes.length, throws a RangeError
-- [ ] #2 The message names the expected shape and the first bad row
-- [ ] #3 Tests cover a wrong number of rows and a short row
-- [ ] #4 The README states the error
+- [x] #1 values.length !== latitudes.length, or any row length !== longitudes.length, throws a RangeError
+- [x] #2 The message names the expected shape and the first bad row
+- [x] #3 Tests cover a wrong number of rows and a short row
+- [x] #4 The README states the error
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in https://github.com/olecve/leaflet-grid-heatmap/pull/19
+<!-- SECTION:FINAL_SUMMARY:END -->
