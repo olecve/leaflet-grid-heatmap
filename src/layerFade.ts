@@ -117,12 +117,20 @@ export function createFrameSwitcher(map: L.Map) {
     return fade.from + (fade.to - fade.from) * progress
   }
 
-  function fadeTo(layer: L.ImageOverlay, to: number, from = opacityNow(layer)) {
+  function fadeIn(layer: L.ImageOverlay, from: number) {
+    fade(layer, from, shownOpacity(layer), () => {})
+  }
+
+  function fadeOut(layer: L.ImageOverlay, from: number) {
+    fade(layer, from, 0, () => removeFrame(layer))
+  }
+
+  function fade(layer: L.ImageOverlay, from: number, to: number, onEnd: () => void) {
     stopFade(layer)
     layer.setOpacity(to)
     const element = layer.getElement()
     if (!element || !canFade(element) || from === to) {
-      if (to === 0) removeFrame(layer)
+      onEnd()
       return
     }
     // The fades of one step start together, last as long, and each starts where its frame is now. So the opacities of
@@ -133,7 +141,7 @@ export function createFrameSwitcher(map: L.Map) {
       // A finish event can come after the fade was stopped and the frame was shown again.
       if (fades.get(layer)?.animation !== animation) return
       stopFade(layer)
-      if (to === 0) removeFrame(layer)
+      onEnd()
     }
     animation.onfinish = end
     // A page that is not hidden can still run no animation frames, for example an iframe off screen. There no fade
@@ -232,7 +240,10 @@ export function createFrameSwitcher(map: L.Map) {
       opacities.set(fadingOut[0], opacities.get(fadingOut[0])! + opacities.get(oldest)!)
       removeFrame(oldest)
     }
-    for (const frame of [...frames]) fadeTo(frame, frame === layer ? shownOpacity(frame) : 0, opacities.get(frame))
+    for (const frame of [...frames]) {
+      if (frame === layer) fadeIn(frame, opacities.get(frame)!)
+      else fadeOut(frame, opacities.get(frame)!)
+    }
   }
 
   return {

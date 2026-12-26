@@ -832,5 +832,16 @@ describe('createFrameSwitcher', () => {
 
       expect(first.lastFade().keyframes, 'from 0.3, halfway from 0.6 to 0').toEqual([0.3, 0.6])
     })
+
+    it('and keeps a frame made with opacity 0 on the map when its fade-in ends', () => {
+      const { map, switcher, first, second } = setUp()
+      second.options.opacity = 0
+      switcher.show(asLayer(first))
+
+      switcher.show(asLayer(second))
+      first.lastFade().finish()
+
+      expect(map.hasLayer(asLayer(second)), 'a target of 0 would count as leaving').toBe(true)
+    })
   })
 })
