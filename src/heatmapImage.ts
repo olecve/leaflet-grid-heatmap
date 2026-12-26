@@ -5,7 +5,9 @@ import { finiteValue } from './finiteValue.js'
 import { type GridAxis, axisOfCoordinates, gapToRun, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
-const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
+// A larger grid gets fewer pixels per cell, so the image stays fast to build and encode, and within the canvas limits of
+// browsers. A grid of more cells is reduced first.
+const MAX_IMAGE_SIZE = 1024
 export const MAX_LATITUDE = 85.0511287798 // L.Projection.SphericalMercator clamps to it, so Web Mercator stays square.
 
 export type HeatmapImage = {
@@ -47,7 +49,8 @@ export type HeatmapOptions<T> = {
   edgeFade?: number
   /**
    * Empties the first row and column of the grid and the last two of each, before the thresholds, so the image lines up
-   * with contours of a grid whose border was emptied that way. Without it, every grid point counts.
+   * with contours of a grid whose border was emptied that way, on a grid of at most 1024 cells on each axis. Without it,
+   * every grid point counts.
    */
   emptyBorder?: boolean
 }
@@ -74,16 +77,17 @@ export function heatmapPixels<T>({
 }: HeatmapOptions<T>): HeatmapPixels | null {
   const longitudeAxis = axisOfCoordinates(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
   const latitudeAxis = axisOfCoordinates(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
-  const longitudes = longitudeAxis.points
-  const latitudes = latitudeAxis.points
-  if (longitudes.length < 2 || latitudes.length < 2) return null
-  if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
+  const gridLongitudes = longitudeAxis.points
+  const gridLatitudes = latitudeAxis.points
+  if (gridLongitudes.length < 2 || gridLatitudes.length < 2) return null
+  if (gridLatitudes[0] >= MAX_LATITUDE || gridLatitudes[gridLatitudes.length - 1] <= -MAX_LATITUDE) return null
 
-  const values = gridValues({ geoJson, getProperty, latitudes: latitudeAxis, longitudes: longitudeAxis })
-  if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
-  const { min, max } = valueRange(values)
+  const gridValuesOfPoints = gridValues({ geoJson, getProperty, latitudes: latitudeAxis, longitudes: longitudeAxis })
+  if (emptyBorder) emptyGridBorder(gridValuesOfPoints, gridLatitudes.length, gridLongitudes.length)
+  const { min, max } = valueRange(gridValuesOfPoints)
   if (!(max >= min)) return null
-  if (emptyValue !== undefined) fillEmpty(values, emptyValue)
+  if (emptyValue !== undefined) fillEmpty(gridValuesOfPoints, emptyValue)
+  const { latitudes, longitudes, values } = reduceGrid(gridValuesOfPoints, gridLatitudes, gridLongitudes)
 
   const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
@@ -97,7 +101,9 @@ export function heatmapPixels<T>({
     height,
     thresholds: bandThresholds,
     colors: stackBands(bandThresholds, bandColor),
-    edgeFade,
+    // edgeFade counts cells of the grid as given, so on a reduced grid it spans fewer, larger cells.
+    edgeFade: (edgeFade * (longitudes.length - 1)) / (gridLongitudes.length - 1),
+    rowEdgeFade: (edgeFade * (latitudes.length - 1)) / (gridLatitudes.length - 1),
   })
   return {
     pixels,
@@ -170,6 +176,57 @@ export function pixelsPerCell(columns: number, rows: number): number {
   return Math.max(1, Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / Math.max(columns - 1, rows - 1))))
 }
 
+/** The indices of an axis that stay, evenly spread, with the first and the last, so at most MAX_IMAGE_SIZE cells stay. */
+export function keptIndices(points: number): number[] {
+  const cells = points - 1
+  if (cells <= MAX_IMAGE_SIZE) return Array.from({ length: points }, (_, index) => index)
+  return Array.from({ length: MAX_IMAGE_SIZE + 1 }, (_, k) => Math.round((k * cells) / MAX_IMAGE_SIZE))
+}
+
+/**
+ * For each index of the axis, the position in kept of the nearest kept index. The first and last kept indices take only
+ * themselves, so the edge of the grid, and an emptied border, stay as they are.
+ */
+function nearestKept(points: number, kept: number[]): Int32Array {
+  const owner = new Int32Array(points)
+  const last = kept.length - 1
+  let k = 0
+  for (let index = 0; index < points; index++) {
+    while (k + 1 < last && kept[k + 1] - index < index - kept[k]) k++
+    owner[index] = index === 0 ? 0 : index === points - 1 ? last : Math.max(1, Math.min(last - 1, k))
+  }
+  return owner
+}
+
+/**
+ * A grid of at most MAX_IMAGE_SIZE cells on each axis. Each kept point takes the largest value of the points nearest to
+ * it, so a narrow peak still shows, where a sample between the points would step over it.
+ */
+export function reduceGrid(
+  values: Float64Array,
+  latitudes: number[],
+  longitudes: number[],
+): { latitudes: number[]; longitudes: number[]; values: Float64Array } {
+  if (Math.max(latitudes.length, longitudes.length) - 1 <= MAX_IMAGE_SIZE) return { latitudes, longitudes, values }
+  const keptRows = keptIndices(latitudes.length)
+  const keptColumns = keptIndices(longitudes.length)
+  const rowOwner = nearestKept(latitudes.length, keptRows)
+  const columnOwner = nearestKept(longitudes.length, keptColumns)
+  const reduced = new Float64Array(keptRows.length * keptColumns.length).fill(NaN)
+  for (let row = 0; row < latitudes.length; row++) {
+    for (let column = 0; column < longitudes.length; column++) {
+      const value = values[row * longitudes.length + column]
+      const at = rowOwner[row] * keptColumns.length + columnOwner[column]
+      if (value > reduced[at] || Number.isNaN(reduced[at])) reduced[at] = value
+    }
+  }
+  return {
+    latitudes: keptRows.map(row => latitudes[row]),
+    longitudes: keptColumns.map(column => longitudes[column]),
+    values: reduced,
+  }
+}
+
 /** The fractional grid column of the middle of each pixel column, evenly spaced in longitude. */
 export function columnPositions(longitudes: number[], width: number): Float64Array {
   const west = longitudes[0]
@@ -221,6 +278,7 @@ export function renderPixels({
   thresholds,
   colors,
   edgeFade = 0,
+  rowEdgeFade = edgeFade,
 }: {
   latitudes: number[]
   longitudes: number[]
@@ -230,6 +288,7 @@ export function renderPixels({
   thresholds: number[]
   colors: Uint8ClampedArray
   edgeFade?: number
+  rowEdgeFade?: number
 }): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4)
   // A pixel at full alpha takes the four bytes of its band color as they are, so it can copy them in one write.
@@ -244,7 +303,7 @@ export function renderPixels({
     rowOfPixel,
     gridPosition(latitudes, -MAX_LATITUDE),
     gridPosition(latitudes, MAX_LATITUDE),
-    edgeFade,
+    rowEdgeFade,
   )
   const columnOfCell = new Int32Array(width)
   const columnWeight = new Float64Array(width)
@@ -322,10 +381,22 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   canvas.height = height
   const context = canvas.getContext('2d')
   if (!context) return null
-  const image = context.createImageData(width, height)
+  let image: ImageData
+  try {
+    image = context.createImageData(width, height)
+  } catch (error) {
+    // A browser that cannot give a canvas this large throws here.
+    if (error instanceof RangeError) return null
+    throw error
+  }
   image.data.set(pixels)
   context.putImageData(image, 0, 0)
-  return canvas.toDataURL('image/png')
+  const url = canvas.toDataURL('image/png')
+  // iOS Safari counts every canvas against one memory limit until it is collected, so a long animation would run out.
+  canvas.width = 0
+  canvas.height = 0
+  // A browser that cannot encode a canvas this large gives an empty data URL.
+  return url === 'data:,' ? null : url
 }
 
 export function countedThresholds(min: number, max: number, count: number): number[] {
