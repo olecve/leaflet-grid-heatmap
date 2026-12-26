@@ -30,7 +30,10 @@ export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   // The shown frame and the frames that still fade out.
   const frames = new Set<L.ImageOverlay>()
-  const fades = new Map<L.ImageOverlay, { animation: Animation; from: number; to: number }>()
+  const fades = new Map<
+    L.ImageOverlay,
+    { animation: Animation; from: number; to: number; fallback: ReturnType<typeof setTimeout> }
+  >()
   const paneName = freePaneName(map)
   const pane = map.createPane(paneName)
   // The frames blend only with each other here, not with the layers below the pane.
@@ -38,10 +41,11 @@ export function createFrameSwitcher(map: L.Map) {
   pane.style.zIndex = FRAME_PANE_Z_INDEX
   const restoreFrames = new Map<L.ImageOverlay, () => void>()
 
-  function addFrame(layer: L.ImageOverlay) {
+  function addFrame(layer: L.ImageOverlay, opacity: number) {
     // A frame removed outside the switcher before the map had a view is still moved, with no remove event to undo it.
     restoreFrames.get(layer)?.()
     const paneBefore = layer.options.pane
+    const opacityBefore = layer.options.opacity
     let blendBefore = ''
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
     const blend = () => {
@@ -59,13 +63,17 @@ export function createFrameSwitcher(map: L.Map) {
       // Removed outside the switcher, the frame must not fade from an old opacity when it is shown again.
       stopFade(layer)
       frames.delete(layer)
+      if (shown === layer) shown = null
       layer.off('add', blend)
       layer.off('remove', restore)
       const element = layer.getElement()
       if (element) element.style.mixBlendMode = blendBefore
       layer.options.pane = paneBefore
+      // A frame that faded out is at opacity 0, so elsewhere it could not be seen.
+      if (opacityBefore !== undefined) layer.setOpacity(opacityBefore)
     }
     restoreFrames.set(layer, restore)
+    layer.setOpacity(opacity)
     layer.options.pane = paneName
     layer.on('add', blend)
     layer.on('remove', restore)
@@ -81,7 +89,10 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function stopFade(layer: L.ImageOverlay) {
-    fades.get(layer)?.animation.cancel()
+    const fade = fades.get(layer)
+    if (!fade) return
+    fade.animation.cancel()
+    clearTimeout(fade.fallback)
     fades.delete(layer)
   }
 
@@ -107,29 +118,29 @@ export function createFrameSwitcher(map: L.Map) {
     // the frames add up to 1 all through the step, however many frames still fade out. A CSS transition that reverses
     // halfway takes half the time, and the map goes pale.
     const animation = element.animate([{ opacity: from }, { opacity: to }], { duration: FADE_MS, easing: 'linear' })
-    fades.set(layer, { animation, from, to })
-    animation.onfinish = () => {
+    const end = () => {
       // A finish event can come after the fade was stopped and the frame was shown again.
       if (fades.get(layer)?.animation !== animation) return
-      fades.delete(layer)
+      stopFade(layer)
       if (to === 0) removeFrame(layer)
     }
+    animation.onfinish = end
+    // A page that is not hidden can still run no animation frames, for example an iframe off screen. There no fade
+    // ends, and each step would leave one more frame on the map.
+    fades.set(layer, { animation, from, to, fallback: setTimeout(end, 2 * FADE_MS) })
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
-    layer.setOpacity(1)
-    if (!map.hasLayer(layer)) addFrame(layer)
+    if (map.hasLayer(layer)) layer.setOpacity(1)
+    else addFrame(layer, 1)
     frames.add(layer)
   }
 
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    if (layer && !map.hasLayer(layer)) {
-      layer.setOpacity(0)
-      addFrame(layer)
-    }
+    if (layer && !map.hasLayer(layer)) addFrame(layer, 0)
     if (layer) frames.add(layer)
     for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0)
   }

@@ -93,6 +93,7 @@ const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L
 
 describe('createFrameSwitcher', () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -468,5 +469,54 @@ describe('createFrameSwitcher', () => {
     first.lastFade().progress = 0.5
     switcher.show(asLayer(second))
     expect(first.lastFade().keyframes, 'the fade-in is still the current fade of the frame').toEqual([0.75, 0])
+  })
+
+  it('removes a frame whose fade-out never ends, as in an iframe off screen', () => {
+    vi.useFakeTimers()
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+
+    vi.advanceTimersByTime(2 * FADE_MS)
+
+    expect(map.hasLayer(asLayer(first)), 'each step would leave one more frame on the map').toBe(false)
+    expect(map.hasLayer(asLayer(second))).toBe(true)
+  })
+
+  it('does not remove a frame shown again when the fallback of its stopped fade-out comes', () => {
+    vi.useFakeTimers()
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().progress = 0.5
+    second.lastFade().progress = 0.5
+
+    switcher.show(asLayer(first))
+    first.lastFade().finish()
+    vi.advanceTimersByTime(2 * FADE_MS)
+
+    expect(map.hasLayer(asLayer(first))).toBe(true)
+  })
+
+  it('gives a removed frame the opacity it had before', () => {
+    const { switcher, first, second } = setUp()
+    first.options.opacity = 0.7
+
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().finish()
+
+    expect(first.options.opacity, 'faded out to 0, the overlay could not be seen elsewhere').toBe(0.7)
+  })
+
+  it('shows the shown frame again after other code removed it', () => {
+    const { map, switcher, first } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+
+    switcher.show(asLayer(first))
+
+    expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
+    expect(first.options.opacity).toBe(1)
   })
 })
