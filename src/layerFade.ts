@@ -46,12 +46,19 @@ export function createFrameSwitcher(map: L.Map) {
   pane.style.isolation = 'isolate'
   pane.style.zIndex = FRAME_PANE_Z_INDEX
   const restoreFrames = new Map<L.ImageOverlay, () => void>()
+  // The opacity each overlay had when the switcher took it, which it fades in to and gets back when it goes.
+  const ownOpacities = new Map<L.ImageOverlay, number>()
+
+  function shownOpacity(layer: L.ImageOverlay): number {
+    return ownOpacities.get(layer) ?? layer.options.opacity ?? 1
+  }
 
   function addFrame(layer: L.ImageOverlay, opacity: number) {
     // A frame removed outside the switcher before the map had a view is still moved, with no remove event to undo it.
     restoreFrames.get(layer)?.()
     const paneBefore = layer.options.pane
     const opacityBefore = layer.options.opacity
+    ownOpacities.set(layer, opacityBefore ?? 1)
     let blendBefore = ''
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
     const blend = () => {
@@ -75,7 +82,8 @@ export function createFrameSwitcher(map: L.Map) {
       if (element) element.style.mixBlendMode = blendBefore
       layer.options.pane = paneBefore
       // A frame that faded out is at opacity 0, so elsewhere it could not be seen.
-      if (opacityBefore !== undefined) layer.setOpacity(opacityBefore)
+      ownOpacities.delete(layer)
+      layer.setOpacity(opacityBefore ?? 1)
     }
     restoreFrames.set(layer, restore)
     layer.setOpacity(opacity)
@@ -161,8 +169,8 @@ export function createFrameSwitcher(map: L.Map) {
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
-    if (isOwnFrameOnMap(layer)) layer.setOpacity(1)
-    else takeFrame(layer, 1)
+    if (isOwnFrameOnMap(layer)) layer.setOpacity(shownOpacity(layer))
+    else takeFrame(layer, shownOpacity(layer))
     frames.add(layer)
   }
 
@@ -224,7 +232,7 @@ export function createFrameSwitcher(map: L.Map) {
       opacities.set(fadingOut[0], opacities.get(fadingOut[0])! + opacities.get(oldest)!)
       removeFrame(oldest)
     }
-    for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0, opacities.get(frame))
+    for (const frame of [...frames]) fadeTo(frame, frame === layer ? shownOpacity(frame) : 0, opacities.get(frame))
   }
 
   return {
