@@ -90,6 +90,23 @@ function createLayer() {
   return layer
 }
 
+function decodeLater(layer: FakeLayer) {
+  let resolve!: () => void
+  let reject!: () => void
+  layer.image.decode = vi.fn(
+    () =>
+      new Promise<void>((onResolve, onReject) => {
+        resolve = onResolve
+        reject = onReject
+      }),
+  )
+  return { decoded: () => resolve(), failed: () => reject() }
+}
+
+async function settle() {
+  for (let k = 0; k < 5; k++) await Promise.resolve()
+}
+
 const paneOf = (map: ReturnType<typeof createMap>) => [...map.panes.keys()][0]
 const asMap = (map: ReturnType<typeof createMap>) => map as unknown as L.Map
 const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L.ImageOverlay
@@ -598,5 +615,89 @@ describe('createFrameSwitcher', () => {
     switcher.show(asLayer(second))
     first.lastFade().finish()
     expect(first.options.opacity, 'it gets its own opacity back when it goes').toBe(1)
+  })
+
+  describe('waits for the image of a new frame to decode', () => {
+    it('before the crossfade starts, and keeps the old frame as it is meanwhile', async () => {
+      const { map, switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      await settle()
+      expect(first.animations, 'fading out next to a blank image, the map would dim').toEqual([])
+      expect(map.hasLayer(asLayer(second)), 'the browser decodes an image on the map').toBe(true)
+      expect(second.options.opacity).toBe(0)
+
+      decode.decoded()
+      await settle()
+      expect([first.lastFade().keyframes, second.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+    })
+
+    it('and starts the crossfade anyway when the image fails to decode', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      decode.failed()
+      await settle()
+
+      expect(second.lastFade().keyframes, 'the frame would never show').toEqual([0, 1])
+    })
+
+    it('and starts nothing for a step that a later step replaced', async () => {
+      const { map, switcher, first, second } = setUp()
+      const third = createLayer()
+      switcher.show(asLayer(first))
+      const secondDecode = decodeLater(second)
+      const thirdDecode = decodeLater(third)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(third))
+      secondDecode.decoded()
+      await settle()
+      expect(second.animations, 'the old step would fade in a frame that is no longer shown').toEqual([])
+
+      thirdDecode.decoded()
+      await settle()
+      expect(map.hasLayer(asLayer(second)), 'at opacity 0, the frame that never showed goes at once').toBe(false)
+      expect([first.lastFade().keyframes, third.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+    })
+
+    it('and starts nothing after clear()', async () => {
+      const { map, switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      switcher.clear()
+      decode.decoded()
+      await settle()
+
+      expect([first, second].map(layer => map.hasLayer(asLayer(layer)))).toEqual([false, false])
+      expect(second.animations).toEqual([])
+    })
+
+    it('but not for a frame that is still on the map', () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      switcher.show(asLayer(second))
+      first.lastFade().progress = 0.5
+      second.lastFade().progress = 0.5
+      const decode = vi.fn()
+      first.image.decode = decode
+
+      switcher.show(asLayer(first))
+
+      expect(decode, 'its image is decoded already').not.toHaveBeenCalled()
+      expect(first.lastFade().keyframes).toEqual([0.5, 1])
+    })
   })
 })

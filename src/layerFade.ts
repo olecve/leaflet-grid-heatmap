@@ -32,6 +32,8 @@ export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   // The shown frame and the frames that still fade out.
   const frames = new Set<L.ImageOverlay>()
+  // A crossfade that waits for its image to decode starts only if no later step came.
+  let lastStep = 0
   const fades = new Map<
     L.ImageOverlay,
     { animation: Animation; from: number; to: number; fallback: ReturnType<typeof setTimeout> }
@@ -153,6 +155,7 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
+    lastStep++
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
@@ -162,14 +165,34 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    if (layer && !isOwnFrameOnMap(layer)) takeFrame(layer, 0)
+    const step = ++lastStep
+    const isNewFrame = layer !== null && !isOwnFrameOnMap(layer)
     if (layer) {
+      if (isNewFrame) takeFrame(layer, 0)
       // Last in the set is the frame shown last, so the frames that fade out are in the order they were shown.
       frames.delete(layer)
       frames.add(layer)
     }
+    const image = layer?.getElement()
+    if (!isNewFrame || !(image instanceof HTMLImageElement) || typeof image.decode !== 'function') {
+      startCrossfade(layer)
+      return
+    }
+    // A new image draws nothing until the browser decodes it, so a fade before that would dim the map.
+    image
+      .decode()
+      .catch(() => {})
+      .then(() => {
+        // A later step, clear() or other code may have taken over while the image decoded.
+        if (step === lastStep && isOwnFrameOnMap(layer!)) startCrossfade(layer)
+      })
+  }
+
+  function startCrossfade(layer: L.ImageOverlay | null) {
     const opacities = new Map([...frames].map(frame => [frame, opacityNow(frame)]))
-    const fadingOut = [...frames].filter(frame => frame !== layer)
+    const fadingOut = [...frames].filter(frame => frame !== layer && opacities.get(frame)! > 0)
+    // A frame whose image never decoded, before a later step, is still at 0.
+    for (const frame of [...frames]) if (frame !== layer && !fadingOut.includes(frame)) removeFrame(frame)
     while (fadingOut.length > MAX_FRAMES - 1) {
       // The next oldest frame takes over the opacity of the oldest, so the opacities still add up to 1.
       const oldest = fadingOut.shift()!
@@ -189,6 +212,7 @@ export function createFrameSwitcher(map: L.Map) {
       shown = layer
     },
     clear() {
+      lastStep++
       for (const frame of [...frames]) removeFrame(frame)
       shown = null
     },
