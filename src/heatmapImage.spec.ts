@@ -220,9 +220,14 @@ describe('pixelsPerCell', () => {
     expect(pixelsPerCell(129, 111)).toBe(4)
   })
 
-  it('gives a large grid fewer pixels per cell, but at least 1', () => {
+  it('gives a large grid fewer pixels per cell', () => {
     expect(pixelsPerCell(401, 100)).toBe(2)
-    expect(pixelsPerCell(3000, 100)).toBe(1)
+    expect(pixelsPerCell(1025, 100)).toBe(1)
+  })
+
+  it('gives a grid of more than 1024 cells less than 1 pixel per cell, so the image stays 1024 pixels wide', () => {
+    expect(pixelsPerCell(2049, 100), 'at 1 pixel per cell, the image would be 2048 pixels wide').toBe(0.5)
+    expect(pixelsPerCell(100, 4097)).toBe(0.25)
   })
 })
 
@@ -622,6 +627,54 @@ describe('createHeatmapImage', () => {
     expect([width, height], 'a grid of 3 by 2 points gives an image wider than high').toEqual([8, 4])
     expect([canvas.width, canvas.height], 'swapped, the image would be drawn on its side').toEqual([width, height])
     expect(createImageData).toHaveBeenCalledWith(width, height)
+  })
+
+  it('keeps the image of a grid of 2000 by 1000 points within 1024 pixels on each axis', () => {
+    const longitudes = Array.from({ length: 2000 }, (_, k) => k * 0.01)
+    const latitudes = Array.from({ length: 1000 }, (_, k) => 40 + k * 0.01)
+    const image = heatmapPixels({
+      ...options,
+      geoJson: points([0, 40, 1], [19.99, 49.99, 5]),
+      grid: { latitudes, longitudes },
+    })!
+
+    expect([image.width, image.height], 'at 1 pixel per cell, the canvas would be 1999 by 999 pixels').toEqual([
+      1024, 512,
+    ])
+    expect(image.pixels.length).toBe(1024 * 512 * 4)
+  })
+
+  it('gives no image when the browser cannot encode a canvas this large', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: () => {},
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:,')
+
+    expect(
+      createHeatmapImage(options),
+      '"data:," is a valid URL of an empty image, so the overlay would be blank',
+    ).toBeNull()
+  })
+
+  it('gives no image when the browser cannot give a canvas this large', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      createImageData: () => {
+        throw new RangeError('Out of memory at ImageData creation')
+      },
+    } as unknown as CanvasRenderingContext2D)
+
+    expect(createHeatmapImage(options)).toBeNull()
+  })
+
+  it('passes on any other error of the canvas', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      createImageData: () => {
+        throw new TypeError('not a canvas error of size')
+      },
+    } as unknown as CanvasRenderingContext2D)
+
+    expect(() => createHeatmapImage(options), 'a bug must not look like a grid that is too large').toThrow(TypeError)
   })
 
   it('gives no image when the browser gives no 2D canvas context', () => {

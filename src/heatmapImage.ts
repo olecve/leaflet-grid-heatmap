@@ -5,7 +5,9 @@ import { finiteValue } from './finiteValue.js'
 import { type GridAxis, axisOfCoordinates, gapToRun, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
-const MAX_IMAGE_SIZE = 1024 // A larger grid gets fewer pixels per cell, so the image stays fast to build and encode.
+// A larger grid gets fewer pixels per cell, below 1 if it must, so the image stays fast to build and encode, and within
+// the canvas limits of browsers.
+const MAX_IMAGE_SIZE = 1024
 export const MAX_LATITUDE = 85.0511287798 // L.Projection.SphericalMercator clamps to it, so Web Mercator stays square.
 
 export type HeatmapImage = {
@@ -87,8 +89,8 @@ export function heatmapPixels<T>({
 
   const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
-  const width = (longitudes.length - 1) * scale
-  const height = (latitudes.length - 1) * scale
+  const width = imageSize(longitudes.length, scale)
+  const height = imageSize(latitudes.length, scale)
   const pixels = renderPixels({
     latitudes,
     longitudes,
@@ -167,7 +169,13 @@ function fillEmpty(values: Float64Array, emptyValue: number): void {
 }
 
 export function pixelsPerCell(columns: number, rows: number): number {
-  return Math.max(1, Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / Math.max(columns - 1, rows - 1))))
+  const cells = Math.max(columns - 1, rows - 1)
+  if (cells > MAX_IMAGE_SIZE) return MAX_IMAGE_SIZE / cells
+  return Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / cells))
+}
+
+function imageSize(points: number, scale: number): number {
+  return Math.max(1, Math.round((points - 1) * scale))
 }
 
 /** The fractional grid column of the middle of each pixel column, evenly spaced in longitude. */
@@ -322,10 +330,18 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   canvas.height = height
   const context = canvas.getContext('2d')
   if (!context) return null
-  const image = context.createImageData(width, height)
-  image.data.set(pixels)
-  context.putImageData(image, 0, 0)
-  return canvas.toDataURL('image/png')
+  try {
+    const image = context.createImageData(width, height)
+    image.data.set(pixels)
+    context.putImageData(image, 0, 0)
+  } catch (error) {
+    // A browser that cannot give a canvas this large throws here.
+    if (error instanceof RangeError) return null
+    throw error
+  }
+  const url = canvas.toDataURL('image/png')
+  // A browser that cannot encode a canvas this large gives an empty data URL.
+  return url === 'data:,' ? null : url
 }
 
 export function countedThresholds(min: number, max: number, count: number): number[] {

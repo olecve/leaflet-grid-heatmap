@@ -1,12 +1,13 @@
 ---
 id: TASK-16
 title: Keep the heatmap image within the canvas limits of browsers
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26T11:47:39Z'
-updated_date: '2026-12-26T16:52:39Z'
+updated_date: '2026-12-26T17:21:14Z'
 field_updated_at:
   content: '2026-12-26T16:52:39.790Z'
+  status: '2026-12-26T17:21:14.263Z'
 labels:
   - review
 milestone: m-0
@@ -17,6 +18,9 @@ ordinal: 2000
 workflow_history:
   - at: '2026-12-26T11:47:40Z'
     status: To Do
+  - at: '2026-12-26T17:21:14Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description

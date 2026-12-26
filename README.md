@@ -74,7 +74,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
 
 - `createHeatmapImage(options)` builds the image of one frame. It returns `{ url, bounds }`. It returns `null` when the
   grid has fewer than two points on an axis, when no grid point has a value, or when the browser gives no 2D canvas
-  context. The options are:
+  context or cannot draw or encode the canvas. The image is at most 1024 pixels on each axis. A grid of more than 1024
+  cells on an axis gets less than 1 pixel per cell, so the image samples the grid there, and a peak narrower than a
+  pixel can fall between the samples. The options are:
   - `geoJson`: a `FeatureCollection` of points.
   - `getProperty(properties)`: the value of a feature. A numeric string counts as its number. Any other value that is
     not a finite number, such as `null`, `NaN` or `Infinity`, counts as empty.
