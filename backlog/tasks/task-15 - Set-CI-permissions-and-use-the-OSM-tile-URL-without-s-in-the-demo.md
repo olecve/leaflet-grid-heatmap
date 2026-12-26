@@ -42,5 +42,5 @@ Small items of the second full review. The CI workflow sets no `permissions`, so
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Merged in https://github.com/olecve/leaflet-grid-heatmap/pull/18
+Done in https://github.com/olecve/leaflet-grid-heatmap/pull/18
 <!-- SECTION:FINAL_SUMMARY:END -->
