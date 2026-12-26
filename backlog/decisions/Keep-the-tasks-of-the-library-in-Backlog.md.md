@@ -1,8 +1,9 @@
 ---
+updated_date: '2026-12-26T12:20:38Z'
 id: decision-1
 title: Keep the tasks of the library in Backlog.md
 date: '2026-12-26T11:48:08Z'
-status: proposed
+status: accepted
 ---
 ## Context
 
