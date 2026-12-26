@@ -172,36 +172,54 @@ describe('createThresholdContours', () => {
   describe('throws a RangeError when values do not match the axes', () => {
     const latitudes = [10, 20, 30]
     const longitudes = [1, 2, 3, 4]
+    const contoursOf = (values: (number | null)[][]) => () =>
+      createThresholdContours({ latitudes, longitudes, values, thresholds: [1] })
 
     it('for a wrong number of rows', () => {
-      const values = [
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-      ]
-
       expect(
-        () => createThresholdContours({ latitudes, longitudes, values, thresholds: [1] }),
+        contoursOf([
+          [0, 0, 0, 0],
+          [0, 0, 0, 0],
+        ]),
         'a missing row would shift the contours with no error',
-      ).toThrow(new RangeError('values must have 3 rows of 4 values, one row for each latitude, but it has 2 rows'))
+      ).toThrow(new RangeError('values must be 3 × 4 (latitudes × longitudes), but values.length is 2'))
     })
 
     it('for a short row, naming the first one', () => {
-      const values = [
-        [0, 0, 0, 0],
-        [0, 0, 0],
-        [0, 0],
-      ]
-
       expect(
-        () => createThresholdContours({ latitudes, longitudes, values, thresholds: [1] }),
-        'a short row would turn into 0s and shift every row after it',
-      ).toThrow(new RangeError('values must have 3 rows of 4 values, one row for each latitude, but row 1 has 3'))
+        contoursOf([
+          [0, 0, 0, 0],
+          [0, 0, 0],
+          [0, 0],
+        ]),
+        'a short row would shift every row after it',
+      ).toThrow(new RangeError('values must be 3 × 4 (latitudes × longitudes), but values[1].length is 3'))
+    })
+
+    it('for a long row', () => {
+      expect(
+        contoursOf([
+          [0, 0, 0, 0],
+          [0, 0, 0, 0],
+          [0, 0, 0, 0, 0],
+        ]),
+        'a long row would shift the rows too',
+      ).toThrow(new RangeError('values must be 3 × 4 (latitudes × longitudes), but values[2].length is 5'))
+    })
+
+    it('for a row that is not an array', () => {
+      const values = [[0, 0, 0, 0], null, [0, 0, 0, 0]] as unknown as (number | null)[][]
+
+      expect(contoursOf(values), 'reading the length of null would give a TypeError').toThrow(
+        new RangeError('values must be 3 × 4 (latitudes × longitudes), but values[1] is null'),
+      )
     })
 
     it('also when an axis has too few points to draw', () => {
-      expect(() => createThresholdContours({ latitudes: [10], longitudes, values: [], thresholds: [1] })).toThrow(
-        RangeError,
-      )
+      expect(
+        () => createThresholdContours({ latitudes: [10], longitudes, values: [], thresholds: [1] }),
+        'the shape is checked before an axis with 1 point gives no polygons',
+      ).toThrow(new RangeError('values must be 1 × 4 (latitudes × longitudes), but values.length is 0'))
     })
   })
 })

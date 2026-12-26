@@ -17,10 +17,14 @@ function ascends(axis: number[]): boolean {
 }
 
 function checkGridShape(values: unknown[][], rows: number, columns: number): void {
-  const expected = `values must have ${rows} rows of ${columns} values, one row for each latitude`
-  if (values.length !== rows) throw new RangeError(`${expected}, but it has ${values.length} rows`)
-  const row = values.findIndex(rowValues => rowValues.length !== columns)
-  if (row !== -1) throw new RangeError(`${expected}, but row ${row} has ${values[row].length}`)
+  const expected = `values must be ${rows} × ${columns} (latitudes × longitudes)`
+  if (values.length !== rows) throw new RangeError(`${expected}, but values.length is ${values.length}`)
+  for (let row = 0; row < rows; row++) {
+    const rowValues = values[row]
+    if (!Array.isArray(rowValues)) throw new RangeError(`${expected}, but values[${row}] is ${rowValues}`)
+    if (rowValues.length !== columns)
+      throw new RangeError(`${expected}, but values[${row}].length is ${rowValues.length}`)
+  }
 }
 
 /**
