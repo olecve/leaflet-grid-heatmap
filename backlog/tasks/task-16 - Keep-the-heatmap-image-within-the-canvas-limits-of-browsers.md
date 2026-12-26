@@ -1,0 +1,34 @@
+---
+id: TASK-16
+title: Keep the heatmap image within the canvas limits of browsers
+status: To Do
+assignee: []
+created_date: '2026-12-26T11:47:39Z'
+updated_date: '2026-12-26T16:52:39Z'
+field_updated_at:
+  content: '2026-12-26T16:52:39.790Z'
+labels:
+  - review
+milestone: m-0
+dependencies: []
+priority: high
+type: bug
+ordinal: 2000
+workflow_history:
+  - at: '2026-12-26T11:47:40Z'
+    status: To Do
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`pixelsPerCell` never goes below 1 (`src/heatmapImage.ts:170`), so a grid wider than 1025 points gives a canvas of (points − 1) pixels on that axis. Past the canvas limit of a browser (about 16.7 megapixels in WebKit on iOS, and others have their own), `toDataURL` returns `"data:,"`. That string is truthy, so `createHeatmapImage` returns it as a valid URL and the overlay is blank with no error. `renderPixels` also allocates width × height × 4 bytes before that.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The image is never larger than MAX_IMAGE_SIZE on either axis: pixels per cell may drop below 1, and the pixels sample the grid
+- [ ] #2 A "data:," result, or a RangeError from createImageData, gives null
+- [ ] #3 Tests cover a grid of 2000 × 1000 points and a mocked "data:,"
+- [ ] #4 The README list of null cases names this case
+<!-- AC:END -->
