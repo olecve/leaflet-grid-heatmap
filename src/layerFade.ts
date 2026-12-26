@@ -1,6 +1,8 @@
 import L from 'leaflet'
 
 export const FADE_MS = 500
+// Each fast step keeps a share of every frame that fades out, so without a limit the frames would pile up.
+const MAX_FRAMES = 3
 
 function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -63,7 +65,6 @@ export function createFrameSwitcher(map: L.Map) {
       // Removed outside the switcher, the frame must not fade from an old opacity when it is shown again.
       stopFade(layer)
       frames.delete(layer)
-      if (shown === layer) shown = null
       layer.off('add', blend)
       layer.off('remove', restore)
       const element = layer.getElement()
@@ -105,8 +106,7 @@ export function createFrameSwitcher(map: L.Map) {
     return fade.from + (fade.to - fade.from) * progress
   }
 
-  function fadeTo(layer: L.ImageOverlay, to: number) {
-    const from = opacityNow(layer)
+  function fadeTo(layer: L.ImageOverlay, to: number, from = opacityNow(layer)) {
     stopFade(layer)
     layer.setOpacity(to)
     const element = layer.getElement()
@@ -127,7 +127,19 @@ export function createFrameSwitcher(map: L.Map) {
     animation.onfinish = end
     // A page that is not hidden can still run no animation frames, for example an iframe off screen. There no fade
     // ends, and each step would leave one more frame on the map.
-    fades.set(layer, { animation, from, to, fallback: setTimeout(end, 2 * FADE_MS) })
+    let waitedForLateStart = false
+    const fallback = () => {
+      const elapsed = animation.currentTime
+      // An animation starts at the next rendered frame, which a long task can delay, so a running fade gets its time.
+      if (!waitedForLateStart && typeof elapsed === 'number' && elapsed < FADE_MS) {
+        waitedForLateStart = true
+        const fade = fades.get(layer)
+        if (fade?.animation === animation) fade.fallback = setTimeout(fallback, FADE_MS - elapsed + FADE_MS / 2)
+        return
+      }
+      end()
+    }
+    fades.set(layer, { animation, from, to, fallback: setTimeout(fallback, 2 * FADE_MS) })
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
@@ -141,15 +153,28 @@ export function createFrameSwitcher(map: L.Map) {
 
   function crossfadeTo(layer: L.ImageOverlay | null) {
     if (layer && !map.hasLayer(layer)) addFrame(layer, 0)
-    if (layer) frames.add(layer)
-    for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0)
+    if (layer) {
+      // Last in the set is the frame shown last, so the frames that fade out are in the order they were shown.
+      frames.delete(layer)
+      frames.add(layer)
+    }
+    const opacities = new Map([...frames].map(frame => [frame, opacityNow(frame)]))
+    const fadingOut = [...frames].filter(frame => frame !== layer)
+    while (fadingOut.length > MAX_FRAMES - 1) {
+      // The next oldest frame takes over the opacity of the oldest, so the opacities still add up to 1.
+      const oldest = fadingOut.shift()!
+      opacities.set(fadingOut[0], opacities.get(fadingOut[0])! + opacities.get(oldest)!)
+      removeFrame(oldest)
+    }
+    for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0, opacities.get(frame))
   }
 
   return {
     pane,
     show(layer: L.ImageOverlay | null) {
-      if (layer === shown) return
-      if (layer && !shown) showAtOnce(layer)
+      const shownOnMap = shown !== null && frames.has(shown) && map.hasLayer(shown)
+      if (layer === shown && (layer === null || shownOnMap)) return
+      if (layer && !shownOnMap) showAtOnce(layer)
       else crossfadeTo(layer)
       shown = layer
     },

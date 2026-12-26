@@ -1,5 +1,5 @@
 import L from 'leaflet'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FADE_MS, createFrameSwitcher } from './layerFade.js'
 
@@ -35,6 +35,7 @@ function createAnimation(keyframes: Keyframe[], options: KeyframeAnimationOption
     keyframes: keyframes.map(keyframe => keyframe.opacity),
     duration: options.duration,
     progress: null as number | null,
+    currentTime: null as number | null,
     playState: 'running' as AnimationPlayState,
     effect: { getComputedTiming: () => ({ progress: animation.progress }) },
     onfinish: null as (() => void) | null,
@@ -92,6 +93,10 @@ const asMap = (map: ReturnType<typeof createMap>) => map as unknown as L.Map
 const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L.ImageOverlay
 
 describe('createFrameSwitcher', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
@@ -472,7 +477,6 @@ describe('createFrameSwitcher', () => {
   })
 
   it('removes a frame whose fade-out never ends, as in an iframe off screen', () => {
-    vi.useFakeTimers()
     const { map, switcher, first, second } = setUp()
     switcher.show(asLayer(first))
     switcher.show(asLayer(second))
@@ -484,7 +488,6 @@ describe('createFrameSwitcher', () => {
   })
 
   it('does not remove a frame shown again when the fallback of its stopped fade-out comes', () => {
-    vi.useFakeTimers()
     const { map, switcher, first, second } = setUp()
     switcher.show(asLayer(first))
     switcher.show(asLayer(second))
@@ -518,5 +521,60 @@ describe('createFrameSwitcher', () => {
 
     expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
     expect(first.options.opacity).toBe(1)
+  })
+
+  it('keeps at most 3 frames on fast steps, with opacities that still add up to 1', () => {
+    const { map, switcher } = setUp()
+    const layers = Array.from({ length: 8 }, () => createLayer())
+    switcher.show(asLayer(layers[0]))
+
+    for (const layer of layers.slice(1)) {
+      for (const frame of layers) if (frame.animations.length > 0) frame.lastFade().progress = 0.5
+      switcher.show(asLayer(layer))
+
+      const onMap = layers.filter(frame => map.hasLayer(asLayer(frame)))
+      expect(onMap.length, 'each step keeps a share of every old frame, so they would pile up').toBeLessThanOrEqual(3)
+      const starts = onMap.map(frame => Number(frame.lastFade().keyframes[0]))
+      expect(starts.reduce((sum, start) => sum + start, 0)).toBeCloseTo(1, 10)
+    }
+    expect(map.hasLayer(asLayer(layers[0])), 'the oldest frames go first').toBe(false)
+  })
+
+  it('gives a fade that started late, after a long task, the time it has left', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().currentTime = 0.8 * FADE_MS
+
+    vi.advanceTimersByTime(2 * FADE_MS)
+    expect(map.hasLayer(asLayer(first)), 'cut short, the old frame would go at once at opacity 0.2').toBe(true)
+
+    vi.advanceTimersByTime(FADE_MS)
+    expect(map.hasLayer(asLayer(first)), 'a fade that never ends still goes in the end').toBe(false)
+  })
+
+  it('leaves a frame that other code removed and added back to that code', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+    map.addLayer(asLayer(first))
+
+    switcher.show(asLayer(second))
+
+    expect(map.hasLayer(asLayer(first)), 'the switcher let the frame go when other code removed it').toBe(true)
+    expect(first.animations).toEqual([])
+    expect(second.options.opacity, 'with no frame of the switcher on the map, the new one shows at once').toBe(1)
+  })
+
+  it('shows the shown frame again after other code removed it before the map had a view', () => {
+    const map = createMap({ hasView: false })
+    const switcher = createFrameSwitcher(asMap(map))
+    const first = createLayer()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+
+    switcher.show(asLayer(first))
+
+    expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
   })
 })
