@@ -6,13 +6,6 @@ function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-export const FADING_FRAME_CLASS = 'fading-frame'
-
-// Without this, the browser applies opacity 0 and 1 in the same frame and shows the layer at once, with no fade.
-function flushPendingStyles(element: HTMLElement) {
-  void getComputedStyle(element).opacity
-}
-
 // Above the tile pane at 200 and below the overlay pane at 400, so borders and other vectors draw over the data.
 const FRAME_PANE_Z_INDEX = '350'
 
@@ -30,7 +23,9 @@ function freePaneName(map: L.Map): string {
  */
 export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
-  const pendingRemovals = new Map<L.ImageOverlay, ReturnType<typeof setTimeout>>()
+  // The shown frame and the frames that still fade out.
+  const frames = new Set<L.ImageOverlay>()
+  const fades = new Map<L.ImageOverlay, { animation: Animation; from: number; to: number }>()
   const paneName = freePaneName(map)
   const pane = map.createPane(paneName)
   // The frames blend only with each other here, not with the layers below the pane.
@@ -70,84 +65,75 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function removeFrame(layer: L.ImageOverlay) {
+    stopFade(layer)
+    frames.delete(layer)
     map.removeLayer(layer)
     // Leaflet fires no remove event before the map has a view.
     restoreFrames.get(layer)?.()
   }
 
-  function removeFadingFrames() {
-    for (const layer of pendingRemovals.keys()) {
-      cancelPendingRemoval(layer)
-      removeFrame(layer)
-    }
+  function stopFade(layer: L.ImageOverlay) {
+    fades.get(layer)?.animation.cancel()
+    fades.delete(layer)
   }
 
-  function cancelPendingRemoval(layer: L.ImageOverlay) {
-    clearTimeout(pendingRemovals.get(layer))
-    pendingRemovals.delete(layer)
+  function opacityNow(layer: L.ImageOverlay): number {
+    const fade = fades.get(layer)
+    if (!fade) return layer.options.opacity ?? 1
+    if (fade.animation.playState === 'finished') return fade.to
+    // An animation has no progress before its first frame.
+    const progress = fade.animation.effect?.getComputedTiming().progress ?? 0
+    return fade.from + (fade.to - fade.from) * progress
   }
 
-  function fadeIn(layer: L.ImageOverlay) {
-    cancelPendingRemoval(layer)
-    if (!map.hasLayer(layer)) {
-      layer.setOpacity(0)
-      addFrame(layer)
-    }
+  function fadeTo(layer: L.ImageOverlay, to: number) {
+    const from = opacityNow(layer)
+    stopFade(layer)
+    layer.setOpacity(to)
     const element = layer.getElement()
-    if (element) {
-      element.classList.add(FADING_FRAME_CLASS)
-      flushPendingStyles(element)
+    if (!element || typeof element.animate !== 'function' || prefersReducedMotion() || from === to) {
+      if (to === 0) removeFrame(layer)
+      return
     }
-    layer.setOpacity(1)
-  }
-
-  function fadeOut(layer: L.ImageOverlay) {
-    layer.setOpacity(0)
-    pendingRemovals.set(
-      layer,
-      setTimeout(
-        () => {
-          pendingRemovals.delete(layer)
-          removeFrame(layer)
-        },
-        prefersReducedMotion() ? 0 : FADE_MS,
-      ),
-    )
+    // The fades of one step start together, last as long, and each starts where its frame is now. So the opacities of
+    // the frames add up to 1 all through the step, however many frames still fade out. A CSS transition that reverses
+    // halfway takes half the time, and the map goes pale.
+    const animation = element.animate([{ opacity: from }, { opacity: to }], { duration: FADE_MS, easing: 'linear' })
+    fades.set(layer, { animation, from, to })
+    animation.onfinish = () => {
+      fades.delete(layer)
+      if (to === 0) removeFrame(layer)
+    }
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
-    cancelPendingRemoval(layer)
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
-    removeFadingFrames()
-    const element = layer.getElement()
-    const onMap = map.hasLayer(layer)
-    if (element && onMap) {
-      element.classList.remove(FADING_FRAME_CLASS)
-      flushPendingStyles(element)
-    }
+    for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
+    stopFade(layer)
     layer.setOpacity(1)
-    if (element && onMap) flushPendingStyles(element)
-    if (!onMap) addFrame(layer)
-    layer.getElement()?.classList.add(FADING_FRAME_CLASS)
+    if (!map.hasLayer(layer)) addFrame(layer)
+    frames.add(layer)
+  }
+
+  function crossfadeTo(layer: L.ImageOverlay | null) {
+    if (layer && !map.hasLayer(layer)) {
+      layer.setOpacity(0)
+      addFrame(layer)
+    }
+    if (layer) frames.add(layer)
+    for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0)
   }
 
   return {
     pane,
     show(layer: L.ImageOverlay | null) {
       if (layer === shown) return
-      if (layer && shown) {
-        fadeIn(layer)
-        fadeOut(shown)
-      } else if (layer) {
-        showAtOnce(layer)
-      } else if (shown) {
-        fadeOut(shown)
-      }
+      if (layer && !shown) showAtOnce(layer)
+      else crossfadeTo(layer)
       shown = layer
     },
     clear() {
-      removeFadingFrames()
-      if (shown) removeFrame(shown)
+      for (const frame of [...frames]) removeFrame(frame)
       shown = null
     },
   }

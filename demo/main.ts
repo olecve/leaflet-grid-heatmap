@@ -9,7 +9,6 @@ import {
   createThresholdContours,
   parseColor,
 } from '../src/index.js'
-import '../src/layerFade.css'
 import { COLOR_FROM, FRAMES, LATITUDES, LONGITUDES, MAX, TIMES, UNIT, VALUES, VARIABLE } from './data.js'
 
 import 'leaflet/dist/leaflet.css'
