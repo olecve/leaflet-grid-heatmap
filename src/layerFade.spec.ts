@@ -90,6 +90,23 @@ function createLayer() {
   return layer
 }
 
+function decodeLater(layer: FakeLayer) {
+  let resolve!: () => void
+  let reject!: () => void
+  layer.image.decode = vi.fn(
+    () =>
+      new Promise<void>((onResolve, onReject) => {
+        resolve = onResolve
+        reject = onReject
+      }),
+  )
+  return { decoded: () => resolve(), failed: () => reject() }
+}
+
+async function settle() {
+  for (let k = 0; k < 5; k++) await Promise.resolve()
+}
+
 const paneOf = (map: ReturnType<typeof createMap>) => [...map.panes.keys()][0]
 const asMap = (map: ReturnType<typeof createMap>) => map as unknown as L.Map
 const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L.ImageOverlay
@@ -598,5 +615,183 @@ describe('createFrameSwitcher', () => {
     switcher.show(asLayer(second))
     first.lastFade().finish()
     expect(first.options.opacity, 'it gets its own opacity back when it goes').toBe(1)
+  })
+
+  describe('waits for the image of a new frame to decode', () => {
+    it('before the crossfade starts, and keeps the old frame as it is meanwhile', async () => {
+      const { map, switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      await settle()
+      expect(first.animations, 'fading out next to a blank image, the map would dim').toEqual([])
+      expect(map.hasLayer(asLayer(second)), 'the browser decodes an image on the map').toBe(true)
+      expect(second.options.opacity).toBe(0)
+
+      decode.decoded()
+      await settle()
+      expect([first.lastFade().keyframes, second.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+    })
+
+    it('and starts the crossfade anyway when the image fails to decode', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+      vi.spyOn(second.image, 'complete', 'get').mockReturnValue(true)
+
+      switcher.show(asLayer(second))
+      decode.failed()
+      await settle()
+
+      expect(second.lastFade().keyframes, 'the frame would never show').toEqual([0, 1])
+    })
+
+    it('and starts nothing for a step that a later step replaced', async () => {
+      const { map, switcher, first, second } = setUp()
+      const third = createLayer()
+      switcher.show(asLayer(first))
+      const secondDecode = decodeLater(second)
+      const thirdDecode = decodeLater(third)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(third))
+      secondDecode.decoded()
+      await settle()
+      expect(second.animations, 'the old step would fade in a frame that is no longer shown').toEqual([])
+
+      thirdDecode.decoded()
+      await settle()
+      expect(map.hasLayer(asLayer(second)), 'at opacity 0, the frame that never showed goes at once').toBe(false)
+      expect([first.lastFade().keyframes, third.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+    })
+
+    it('and starts nothing after clear()', async () => {
+      const { map, switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      switcher.clear()
+      decode.decoded()
+      await settle()
+
+      expect([first, second].map(layer => map.hasLayer(asLayer(layer)))).toEqual([false, false])
+      expect(second.animations).toEqual([])
+    })
+
+    it('but not for a frame that is still on the map', () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      switcher.show(asLayer(second))
+      first.lastFade().progress = 0.5
+      second.lastFade().progress = 0.5
+      const decode = vi.fn()
+      first.image.decode = decode
+
+      switcher.show(asLayer(first))
+
+      expect(decode, 'its image is decoded already').not.toHaveBeenCalled()
+      expect(first.lastFade().keyframes).toEqual([0.5, 1])
+    })
+
+    it('and keeps waiting when the waiting frame is shown again', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(second))
+      await settle()
+      expect(second.animations, 'a fade next to a blank image would dim the map').toEqual([])
+
+      decode.decoded()
+      await settle()
+      expect(second.lastFade().keyframes).toEqual([0, 1])
+    })
+
+    it('and waits again for a frame that a later step replaced, when it is shown again', async () => {
+      const { map, switcher, first, second } = setUp()
+      const third = createLayer()
+      switcher.show(asLayer(first))
+      decodeLater(second)
+      decodeLater(third)
+
+      switcher.show(asLayer(second))
+      switcher.show(asLayer(third))
+      expect(map.hasLayer(asLayer(second)), 'a frame that waited and never showed goes at once').toBe(false)
+      const decode = decodeLater(second)
+      switcher.show(asLayer(second))
+      await settle()
+
+      expect(map.hasLayer(asLayer(third))).toBe(false)
+      expect(second.animations).toEqual([])
+      decode.decoded()
+      await settle()
+      expect(second.lastFade().keyframes).toEqual([0, 1])
+    })
+
+    it('but at most half the fade, so steps faster than the decoding do not stop playback', async () => {
+      const { map, switcher, first } = setUp()
+      const layers = [createLayer(), createLayer(), createLayer()]
+      layers.forEach(layer => decodeLater(layer))
+      switcher.show(asLayer(first))
+
+      for (const layer of layers) {
+        switcher.show(asLayer(layer))
+        vi.advanceTimersByTime(FADE_MS / 10)
+      }
+      expect(first.animations, 'the wait still runs after 3 steps 50 ms apart').toEqual([])
+      vi.advanceTimersByTime(FADE_MS / 5)
+      await settle()
+
+      const last = layers.at(-1)!
+      expect([first.lastFade().keyframes, last.lastFade().keyframes]).toEqual([
+        [1, 0],
+        [0, 1],
+      ])
+      expect(
+        [first, ...layers].map(layer => map.hasLayer(asLayer(layer))),
+        'only the last of the frames that waited stays',
+      ).toEqual([true, false, false, true])
+    })
+
+    it('and waits on when the decode fails because the image loads a new URL', async () => {
+      const { switcher, first, second } = setUp()
+      switcher.show(asLayer(first))
+      const decode = decodeLater(second)
+      vi.spyOn(second.image, 'complete', 'get').mockReturnValue(false)
+
+      switcher.show(asLayer(second))
+      decode.failed()
+      await settle()
+      expect(second.animations, 'the image of the new URL has not loaded yet').toEqual([])
+
+      vi.advanceTimersByTime(FADE_MS / 2)
+      await settle()
+      expect(second.lastFade().keyframes, 'the time limit still ends the wait').toEqual([0, 1])
+    })
+
+    it('but not in a hidden tab', () => {
+      const { map, switcher, first, second } = setUp()
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      decodeLater(second)
+      switcher.show(asLayer(first))
+
+      switcher.show(asLayer(second))
+
+      expect(
+        second.image.decode,
+        'nothing fades there, and the tab would stretch the time limit',
+      ).not.toHaveBeenCalled()
+      expect(map.hasLayer(asLayer(first))).toBe(false)
+      expect(second.options.opacity).toBe(1)
+    })
   })
 })

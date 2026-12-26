@@ -3,6 +3,7 @@ import L from 'leaflet'
 export const FADE_MS = 500
 // Each fast step keeps a share of every frame that fades out, so without a limit the frames would pile up.
 const MAX_FRAMES = 3
+const MAX_DECODE_WAIT_MS = FADE_MS / 2
 
 function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -32,6 +33,9 @@ export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
   // The shown frame and the frames that still fade out.
   const frames = new Set<L.ImageOverlay>()
+  // The new frame that waits at opacity 0 for its image to decode, and the timer that ends the wait.
+  let waiting: L.ImageOverlay | null = null
+  let waitLimit: ReturnType<typeof setTimeout> | undefined
   const fades = new Map<
     L.ImageOverlay,
     { animation: Animation; from: number; to: number; fallback: ReturnType<typeof setTimeout> }
@@ -153,6 +157,7 @@ export function createFrameSwitcher(map: L.Map) {
   }
 
   function showAtOnce(layer: L.ImageOverlay) {
+    stopWaiting()
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
@@ -161,15 +166,58 @@ export function createFrameSwitcher(map: L.Map) {
     frames.add(layer)
   }
 
+  function stopWaiting() {
+    clearTimeout(waitLimit)
+    waitLimit = undefined
+    waiting = null
+  }
+
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    if (layer && !isOwnFrameOnMap(layer)) takeFrame(layer, 0)
+    // The frame that waited before this step never showed, so it is still at 0.
+    const replaced = waiting
+    waiting = null
+    if (replaced && isOwnFrameOnMap(replaced)) removeFrame(replaced)
+    const isNewFrame = layer !== null && !isOwnFrameOnMap(layer)
     if (layer) {
+      if (isNewFrame) takeFrame(layer, 0)
       // Last in the set is the frame shown last, so the frames that fade out are in the order they were shown.
       frames.delete(layer)
       frames.add(layer)
     }
+    const image = layer?.getElement()
+    // A hidden tab fades nothing, and it would stretch the time limit of the wait.
+    if (!isNewFrame || !(image instanceof HTMLImageElement) || typeof image.decode !== 'function' || document.hidden) {
+      stopWaiting()
+      startCrossfade(layer)
+      return
+    }
+    // A new image draws nothing until the browser decodes it, so a fade before that would dim the map.
+    waiting = layer
+    // Steps that come faster than the images decode would each replace the wait, and playback would stop on the old
+    // frame. So the wait ends in time, counted from its start, and a later step does not move that.
+    waitLimit ??= setTimeout(startWaitingCrossfade, MAX_DECODE_WAIT_MS)
+    const onDecoded = () => {
+      if (waiting === layer) startWaitingCrossfade()
+    }
+    // A broken image is complete, and shows as nothing anyway. One that loads a new URL is not, so it waits on.
+    const onFailed = () => {
+      if (image.complete) onDecoded()
+    }
+    image.decode().then(onDecoded, onFailed)
+  }
+
+  function startWaitingCrossfade() {
+    const layer = waiting
+    stopWaiting()
+    // Other code may have removed the frame while its image decoded.
+    if (layer && isOwnFrameOnMap(layer)) startCrossfade(layer)
+  }
+
+  function startCrossfade(layer: L.ImageOverlay | null) {
     const opacities = new Map([...frames].map(frame => [frame, opacityNow(frame)]))
-    const fadingOut = [...frames].filter(frame => frame !== layer)
+    const fadingOut = [...frames].filter(frame => frame !== layer && opacities.get(frame)! > 0)
+    // A frame whose image never decoded, before a later step, is still at 0.
+    for (const frame of [...frames]) if (frame !== layer && !fadingOut.includes(frame)) removeFrame(frame)
     while (fadingOut.length > MAX_FRAMES - 1) {
       // The next oldest frame takes over the opacity of the oldest, so the opacities still add up to 1.
       const oldest = fadingOut.shift()!
@@ -189,6 +237,7 @@ export function createFrameSwitcher(map: L.Map) {
       shown = layer
     },
     clear() {
+      stopWaiting()
       for (const frame of [...frames]) removeFrame(frame)
       shown = null
     },

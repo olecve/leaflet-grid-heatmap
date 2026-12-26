@@ -103,9 +103,11 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   z-index of 350, between the tiles and the overlay pane, so vectors draw over the data. To change that, set
   `switcher.pane.style.zIndex`. A frame that the switcher added gets its own pane, blending and opacity back when it
   goes. A frame that other code removes is no longer the switcher's. On steps faster than the fade, at most 3 frames are
-  on the map: the oldest goes, and the next oldest takes over its opacity. An overlay that is already on the map moves
-  into the pane when it is shown. With `preferCanvas: true`, the canvas of the overlay pane covers the frames, so for
-  interactive frames raise `switcher.pane.style.zIndex` above 400.
+  on the map: the oldest goes, and the next oldest takes over its opacity. A new frame waits at opacity 0 until the
+  browser has decoded its image, for at most 250 ms, and only then fades in, so for that moment it comes on top of
+  the 3. A later step replaces a frame that still waits. An overlay that is already on the map moves into the pane when
+  it is shown. With `preferCanvas: true`, the canvas of the overlay pane covers the frames, so for interactive frames
+  raise `switcher.pane.style.zIndex` above 400.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON
