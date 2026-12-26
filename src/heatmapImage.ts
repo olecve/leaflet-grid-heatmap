@@ -85,9 +85,8 @@ export function heatmapPixels<T>({
   if (emptyBorder) emptyGridBorder(gridValuesOfPoints, gridLatitudes.length, gridLongitudes.length)
   const { min, max } = valueRange(gridValuesOfPoints)
   if (!(max >= min)) return null
+  if (emptyValue !== undefined) fillEmpty(gridValuesOfPoints, emptyValue)
   const { latitudes, longitudes, values } = reduceGrid(gridValuesOfPoints, gridLatitudes, gridLongitudes)
-  if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
-  if (emptyValue !== undefined) fillEmpty(values, emptyValue)
 
   const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
@@ -101,7 +100,9 @@ export function heatmapPixels<T>({
     height,
     thresholds: bandThresholds,
     colors: stackBands(bandThresholds, bandColor),
-    edgeFade,
+    // edgeFade counts cells of the grid as given, so on a reduced grid it spans fewer, larger cells.
+    edgeFade: (edgeFade * (longitudes.length - 1)) / (gridLongitudes.length - 1),
+    rowEdgeFade: (edgeFade * (latitudes.length - 1)) / (gridLatitudes.length - 1),
   })
   return {
     pixels,
@@ -174,22 +175,24 @@ export function pixelsPerCell(columns: number, rows: number): number {
   return Math.max(1, Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / Math.max(columns - 1, rows - 1))))
 }
 
-/** Every step-th index of an axis of the given number of points, and its last, so at most MAX_IMAGE_SIZE cells stay. */
+/** The indices of an axis that stay, evenly spread, with the first and the last, so at most MAX_IMAGE_SIZE cells stay. */
 export function keptIndices(points: number): number[] {
-  const step = Math.ceil((points - 1) / MAX_IMAGE_SIZE)
-  const kept: number[] = []
-  for (let index = 0; index < points - 1; index += step) kept.push(index)
-  kept.push(points - 1)
-  return kept
+  const cells = points - 1
+  if (cells <= MAX_IMAGE_SIZE) return Array.from({ length: points }, (_, index) => index)
+  return Array.from({ length: MAX_IMAGE_SIZE + 1 }, (_, k) => Math.round((k * cells) / MAX_IMAGE_SIZE))
 }
 
-/** For each index of the axis, the position in kept of the nearest kept index. */
+/**
+ * For each index of the axis, the position in kept of the nearest kept index. The first and last kept indices take only
+ * themselves, so the edge of the grid, and an emptied border, stay as they are.
+ */
 function nearestKept(points: number, kept: number[]): Int32Array {
   const owner = new Int32Array(points)
+  const last = kept.length - 1
   let k = 0
   for (let index = 0; index < points; index++) {
-    while (k + 1 < kept.length && kept[k + 1] - index < index - kept[k]) k++
-    owner[index] = k
+    while (k + 1 < last && kept[k + 1] - index < index - kept[k]) k++
+    owner[index] = index === 0 ? 0 : index === points - 1 ? last : Math.max(1, Math.min(last - 1, k))
   }
   return owner
 }
@@ -274,6 +277,7 @@ export function renderPixels({
   thresholds,
   colors,
   edgeFade = 0,
+  rowEdgeFade = edgeFade,
 }: {
   latitudes: number[]
   longitudes: number[]
@@ -283,6 +287,7 @@ export function renderPixels({
   thresholds: number[]
   colors: Uint8ClampedArray
   edgeFade?: number
+  rowEdgeFade?: number
 }): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4)
   // A pixel at full alpha takes the four bytes of its band color as they are, so it can copy them in one write.
@@ -297,7 +302,7 @@ export function renderPixels({
     rowOfPixel,
     gridPosition(latitudes, -MAX_LATITUDE),
     gridPosition(latitudes, MAX_LATITUDE),
-    edgeFade,
+    rowEdgeFade,
   )
   const columnOfCell = new Int32Array(width)
   const columnWeight = new Float64Array(width)

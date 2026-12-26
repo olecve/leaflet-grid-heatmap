@@ -4,10 +4,10 @@ title: Keep the heatmap image within the canvas limits of browsers
 status: Done
 assignee: []
 created_date: '2026-12-26T11:47:39Z'
-updated_date: '2026-12-26T17:23:19Z'
+updated_date: '2026-12-26T17:38:46Z'
 field_updated_at:
   status: '2026-12-26T17:23:19.174Z'
-  content: '2026-12-26T17:23:19.174Z'
+  content: '2026-12-26T17:38:46.453Z'
 labels:
   - review
 milestone: m-0
@@ -25,6 +25,8 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2, 3, 4]}
+  - at: '2026-12-26T17:38:46Z'
+    checked: {ac: [1]}
 ---
 
 ## Description
@@ -35,7 +37,7 @@ workflow_history:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 The image is never larger than MAX_IMAGE_SIZE on either axis: pixels per cell may drop below 1, and the pixels sample the grid
+- [x] #1 The image is never larger than MAX_IMAGE_SIZE on either axis: a grid of more cells is reduced to 1024 cells, each kept point taking the largest value of the points nearest to it
 - [x] #2 A "data:," result, or a RangeError from createImageData, gives null
 - [x] #3 Tests cover a grid of 2000 × 1000 points and a mocked "data:,"
 - [x] #4 The README list of null cases names this case

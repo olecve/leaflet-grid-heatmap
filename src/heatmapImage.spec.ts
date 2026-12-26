@@ -233,11 +233,12 @@ describe('keptIndices', () => {
     expect(keptIndices(1025)).toEqual(Array.from({ length: 1025 }, (_, k) => k))
   })
 
-  it('keeps every step-th point and the last of a longer axis', () => {
+  it('keeps 1024 cells of a longer axis, evenly spread, with the first and last points', () => {
     expect(keptIndices(2049), 'every second of 2048 cells').toEqual(Array.from({ length: 1025 }, (_, k) => 2 * k))
     const kept = keptIndices(2050)
-    expect(kept.length - 1, 'cells that stay').toBeLessThanOrEqual(1024)
-    expect([kept[0], kept[1], kept.at(-2), kept.at(-1)], 'every third, and the last').toEqual([0, 3, 2046, 2049])
+    expect(kept.length - 1, 'a whole-number step of 3 would keep only 683 cells').toBe(1024)
+    expect([kept[0], kept[1], kept.at(-2), kept.at(-1)]).toEqual([0, 2, 2047, 2049])
+    expect(keptIndices(1026).length - 1, 'just past the limit, the grid keeps 1024 cells, not 513').toBe(1024)
   })
 })
 
@@ -261,6 +262,17 @@ describe('reduceGrid', () => {
     expect(reduced.longitudes.slice(0, 3)).toEqual([0, 2, 4])
     expect(Array.from(reduced.values.slice(0, 3)), 'point 3 is nearest to kept point 2').toEqual([NaN, 7, NaN])
     expect(Array.from(reduced.values.slice(1025, 1028)), 'a tie goes to the lower kept point').toEqual([NaN, 2, 9])
+  })
+
+  it('gives the first and last points of an axis only their own values, so an emptied border stays empty', () => {
+    const values = new Float64Array(2 * 2049).fill(5)
+    values[0] = NaN
+    values[2048] = NaN
+
+    const reduced = reduceGrid(values, [0, 1], axis(2049))
+
+    expect([reduced.values[0], reduced.values[1024]], 'a point next to the edge would fill it').toEqual([NaN, NaN])
+    expect(reduced.values[1]).toBe(5)
   })
 
   it('keeps the first and last points of each axis, so the bounds stay', () => {
@@ -686,7 +698,7 @@ describe('createHeatmapImage', () => {
     const alphaAt = (x: number, y: number) => image.pixels[(y * image.width + x) * 4 + 3]
 
     expect([image.width, image.height], 'at 1 pixel per cell, the canvas would be 1999 by 999 pixels').toEqual([
-      1000, 999,
+      1024, 999,
     ])
     expect(
       [alphaAt(0, image.height - 1), alphaAt(image.width - 1, 0)],
@@ -698,7 +710,7 @@ describe('createHeatmapImage', () => {
     const longitudes = Array.from({ length: 2049 }, (_, k) => k / 100)
     const latitudes = [50, 51, 52]
     const features = latitudes.flatMap(latitude =>
-      longitudes.map((longitude, column): [number, number, number] => [longitude, latitude, column === 1000 ? 9 : 1]),
+      longitudes.map((longitude, column): [number, number, number] => [longitude, latitude, column === 1001 ? 9 : 1]),
     )
     const image = heatmapPixels({
       ...options,
@@ -712,8 +724,63 @@ describe('createHeatmapImage', () => {
 
     expect(
       reds.some(red => red === 255),
-      'a sample at every second column would step over it',
+      'column 1001 is not kept, so only the largest value of the points nearest to a kept one shows it',
     ).toBe(true)
+  })
+
+  describe('on a grid of more than 1024 cells', () => {
+    const longitudes = Array.from({ length: 2049 }, (_, k) => k / 100)
+    const latitudes = [50, 51, 52]
+    const everyPoint = (valueAt: (column: number) => number | null) =>
+      points(
+        ...latitudes.flatMap(latitude =>
+          longitudes.flatMap((longitude, column): [number, number, number][] => {
+            const value = valueAt(column)
+            return value === null ? [] : [[longitude, latitude, value]]
+          }),
+        ),
+      )
+
+    it('fills empty points with emptyValue before it reduces the grid', () => {
+      const image = heatmapPixels({
+        ...options,
+        geoJson: everyPoint(column => (column % 2 === 1 ? -5 : null)),
+        grid: { latitudes, longitudes },
+        emptyValue: 0,
+        thresholds: [-10, -1],
+        bandColor: threshold => (threshold === -1 ? [255, 0, 0, 1] : [0, 0, 255, 1]),
+      })!
+      const row = Math.floor(image.height / 2)
+
+      expect(
+        image.pixels[(row * image.width + Math.floor(image.width / 2)) * 4],
+        'each kept point holds an empty point, which counts as 0, so the -1 band covers it',
+      ).toBe(255)
+    })
+
+    it('counts edgeFade in cells of the grid as given', () => {
+      const fadeWidthOf = (columns: number, edgeFade: number) => {
+        const axis = Array.from({ length: columns }, (_, k) => k / 100)
+        const image = heatmapPixels({
+          ...options,
+          geoJson: points([axis[0], axis[0], 1], [axis.at(-1)!, axis.at(-1)!, 1]),
+          grid: { latitudes: axis, longitudes: axis },
+          thresholds: [0],
+          bandColor: () => [255, 0, 0, 1],
+          emptyValue: 1,
+          edgeFade,
+        })!
+        const row = Math.floor(image.height / 2)
+        const alphas = Array.from({ length: image.width }, (_, x) => image.pixels[(row * image.width + x) * 4 + 3])
+        const full = Math.max(...alphas)
+        return alphas.findIndex(alpha => alpha === full) / image.width
+      }
+
+      expect(
+        fadeWidthOf(2049, 64),
+        'a fade of 64 of 2048 grid cells spans as much of the image as 32 of 1024',
+      ).toBeCloseTo(fadeWidthOf(1025, 32), 2)
+    })
   })
 
   it('gives no image when the browser cannot encode a canvas this large', () => {

@@ -75,9 +75,11 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
 - `createHeatmapImage(options)` builds the image of one frame. It returns `{ url, bounds }`. It returns `null` when the
   grid has fewer than two points on an axis, when no grid point has a value, or when the browser gives no 2D canvas
   context or cannot draw or encode the canvas. The image is at most 1024 pixels on each axis, and the grid gets 1 to 4
-  pixels per cell. A grid of more than 1024 cells on an axis is reduced first: every second point, or every third and so
-  on, is kept, with the first and the last. Each kept point takes the largest value of the points nearest to it, so a
-  peak one point wide still shows, but the image reads higher than the grid between peaks. Rows are spaced evenly in Web
+  pixels per cell. A grid of more than 1024 cells on an axis is reduced first to 1024 cells, with points kept evenly
+  across it. Each kept point takes the largest value of the points nearest to it, after `emptyValue` fills the empty
+  ones, so a peak one point wide still shows, but the image reads higher than the grid between peaks. The first and last
+  points keep only their own values, so an emptied border stays empty. `edgeFade` still counts cells of the grid as
+  given, while the fade next to an empty point spans half a cell of the reduced grid. Rows are spaced evenly in Web
   Mercator, not in latitude, so on a grid that spans many latitudes, a cell near the equator gets fewer pixels than one
   near a pole. The options are:
   - `geoJson`: a `FeatureCollection` of points.
