@@ -1,13 +1,13 @@
 ---
 id: TASK-16
 title: Keep the heatmap image within the canvas limits of browsers
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-26T11:47:39Z'
-updated_date: '2026-12-26T17:21:14Z'
+updated_date: '2026-12-26T17:23:19Z'
 field_updated_at:
-  content: '2026-12-26T16:52:39.790Z'
-  status: '2026-12-26T17:21:14.263Z'
+  status: '2026-12-26T17:23:19.174Z'
+  content: '2026-12-26T17:23:19.174Z'
 labels:
   - review
 milestone: m-0
@@ -21,6 +21,10 @@ workflow_history:
   - at: '2026-12-26T17:21:14Z'
     from: To Do
     status: In Progress
+  - at: '2026-12-26T17:23:19Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [1, 2, 3, 4]}
 ---
 
 ## Description
@@ -31,8 +35,14 @@ workflow_history:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The image is never larger than MAX_IMAGE_SIZE on either axis: pixels per cell may drop below 1, and the pixels sample the grid
-- [ ] #2 A "data:," result, or a RangeError from createImageData, gives null
-- [ ] #3 Tests cover a grid of 2000 × 1000 points and a mocked "data:,"
-- [ ] #4 The README list of null cases names this case
+- [x] #1 The image is never larger than MAX_IMAGE_SIZE on either axis: pixels per cell may drop below 1, and the pixels sample the grid
+- [x] #2 A "data:," result, or a RangeError from createImageData, gives null
+- [x] #3 Tests cover a grid of 2000 × 1000 points and a mocked "data:,"
+- [x] #4 The README list of null cases names this case
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in https://github.com/olecve/leaflet-grid-heatmap/pull/20
+<!-- SECTION:FINAL_SUMMARY:END -->
