@@ -31,9 +31,7 @@ function freePaneName(map: L.Map): string {
  */
 export function createFrameSwitcher(map: L.Map) {
   let shown: L.ImageOverlay | null = null
-  // The shown frame and the frames that still fade out.
   const frames = new Set<L.ImageOverlay>()
-  // The new frame that waits at opacity 0 for its image to decode, and the timer that ends the wait.
   let waiting: L.ImageOverlay | null = null
   let waitLimit: ReturnType<typeof setTimeout> | undefined
   const fades = new Map<
@@ -46,18 +44,24 @@ export function createFrameSwitcher(map: L.Map) {
   pane.style.isolation = 'isolate'
   pane.style.zIndex = FRAME_PANE_Z_INDEX
   const restoreFrames = new Map<L.ImageOverlay, () => void>()
+  const ownOpacities = new Map<L.ImageOverlay, number>()
+
+  function shownOpacity(layer: L.ImageOverlay): number {
+    return ownOpacities.get(layer) ?? layer.options.opacity ?? 1
+  }
 
   function addFrame(layer: L.ImageOverlay, opacity: number) {
     // A frame removed outside the switcher before the map had a view is still moved, with no remove event to undo it.
     restoreFrames.get(layer)?.()
     const paneBefore = layer.options.pane
     const opacityBefore = layer.options.opacity
+    ownOpacities.set(layer, opacityBefore ?? 1)
     let blendBefore = ''
     // Before the map has a view, Leaflet creates the image only later, so the blend mode waits for it.
     const blend = () => {
       layer.off('add', blend)
-      // Two frames add up: at opacities that sum to 1 they give one whole frame. With normal blending, two opaque
-      // frames at 0.5 cover only 75%, so the map goes pale halfway through each fade.
+      // Frames add up, so a crossfade keeps the strength of one frame. Normal blending of two opaque frames at 0.5
+      // covers only 75%.
       const element = layer.getElement()
       if (!element) return
       blendBefore = element.style.mixBlendMode
@@ -66,7 +70,7 @@ export function createFrameSwitcher(map: L.Map) {
     // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
     const restore = () => {
       restoreFrames.delete(layer)
-      // Removed outside the switcher, the frame must not fade from an old opacity when it is shown again.
+      // Removed by other code, the frame must not fade from its old opacity when shown again.
       stopFade(layer)
       frames.delete(layer)
       layer.off('add', blend)
@@ -75,7 +79,8 @@ export function createFrameSwitcher(map: L.Map) {
       if (element) element.style.mixBlendMode = blendBefore
       layer.options.pane = paneBefore
       // A frame that faded out is at opacity 0, so elsewhere it could not be seen.
-      if (opacityBefore !== undefined) layer.setOpacity(opacityBefore)
+      ownOpacities.delete(layer)
+      layer.setOpacity(opacityBefore ?? 1)
     }
     restoreFrames.set(layer, restore)
     layer.setOpacity(opacity)
@@ -109,23 +114,30 @@ export function createFrameSwitcher(map: L.Map) {
     return fade.from + (fade.to - fade.from) * progress
   }
 
-  function fadeTo(layer: L.ImageOverlay, to: number, from = opacityNow(layer)) {
+  function fadeIn(layer: L.ImageOverlay, from: number) {
+    fade(layer, from, shownOpacity(layer), () => {})
+  }
+
+  function fadeOut(layer: L.ImageOverlay, from: number) {
+    fade(layer, from, 0, () => removeFrame(layer))
+  }
+
+  function fade(layer: L.ImageOverlay, from: number, to: number, onEnd: () => void) {
     stopFade(layer)
     layer.setOpacity(to)
     const element = layer.getElement()
     if (!element || !canFade(element) || from === to) {
-      if (to === 0) removeFrame(layer)
+      onEnd()
       return
     }
-    // The fades of one step start together, last as long, and each starts where its frame is now. So the opacities of
-    // the frames add up to 1 all through the step, however many frames still fade out. A CSS transition that reverses
-    // halfway takes half the time, and the map goes pale.
+    // The fades of one step start together, last as long, and each starts where its frame is now, so the sum of the
+    // opacities moves straight from its value now to the opacity of the new frame.
     const animation = element.animate([{ opacity: from }, { opacity: to }], { duration: FADE_MS, easing: 'linear' })
     const end = () => {
       // A finish event can come after the fade was stopped and the frame was shown again.
       if (fades.get(layer)?.animation !== animation) return
       stopFade(layer)
-      if (to === 0) removeFrame(layer)
+      onEnd()
     }
     animation.onfinish = end
     // A page that is not hidden can still run no animation frames, for example an iframe off screen. There no fade
@@ -158,11 +170,11 @@ export function createFrameSwitcher(map: L.Map) {
 
   function showAtOnce(layer: L.ImageOverlay) {
     stopWaiting()
-    // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
+    // Added up with a frame at its own opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
-    if (isOwnFrameOnMap(layer)) layer.setOpacity(1)
-    else takeFrame(layer, 1)
+    if (isOwnFrameOnMap(layer)) layer.setOpacity(shownOpacity(layer))
+    else takeFrame(layer, shownOpacity(layer))
     frames.add(layer)
   }
 
@@ -193,8 +205,8 @@ export function createFrameSwitcher(map: L.Map) {
     }
     // A new image draws nothing until the browser decodes it, so a fade before that would dim the map.
     waiting = layer
-    // Steps that come faster than the images decode would each replace the wait, and playback would stop on the old
-    // frame. So the wait ends in time, counted from its start, and a later step does not move that.
+    // Steps faster than the decoding would replace every wait and stop playback, so the wait has a time limit that
+    // later steps do not reset.
     waitLimit ??= setTimeout(startWaitingCrossfade, MAX_DECODE_WAIT_MS)
     const onDecoded = () => {
       if (waiting === layer) startWaitingCrossfade()
@@ -209,22 +221,24 @@ export function createFrameSwitcher(map: L.Map) {
   function startWaitingCrossfade() {
     const layer = waiting
     stopWaiting()
-    // Other code may have removed the frame while its image decoded.
     if (layer && isOwnFrameOnMap(layer)) startCrossfade(layer)
   }
 
   function startCrossfade(layer: L.ImageOverlay | null) {
     const opacities = new Map([...frames].map(frame => [frame, opacityNow(frame)]))
     const fadingOut = [...frames].filter(frame => frame !== layer && opacities.get(frame)! > 0)
-    // A frame whose image never decoded, before a later step, is still at 0.
+    // A frame replaced before its image decoded is still at 0.
     for (const frame of [...frames]) if (frame !== layer && !fadingOut.includes(frame)) removeFrame(frame)
     while (fadingOut.length > MAX_FRAMES - 1) {
-      // The next oldest frame takes over the opacity of the oldest, so the opacities still add up to 1.
+      // The next oldest frame takes over the opacity of the oldest, so the sum of the opacities stays the same.
       const oldest = fadingOut.shift()!
       opacities.set(fadingOut[0], opacities.get(fadingOut[0])! + opacities.get(oldest)!)
       removeFrame(oldest)
     }
-    for (const frame of [...frames]) fadeTo(frame, frame === layer ? 1 : 0, opacities.get(frame))
+    for (const frame of [...frames]) {
+      if (frame === layer) fadeIn(frame, opacities.get(frame)!)
+      else fadeOut(frame, opacities.get(frame)!)
+    }
   }
 
   return {

@@ -62,7 +62,8 @@ function createLayer() {
   const handlers = new Map<string, (() => void)[]>()
   let added = false
   const layer = {
-    options: {} as L.ImageOverlayOptions,
+    // An L.ImageOverlay has opacity 1 unless it was made with another.
+    options: { opacity: 1 } as L.ImageOverlayOptions,
     on: (event: string, handler: () => void) => {
       handlers.set(event, [...(handlers.get(event) ?? []), handler])
     },
@@ -792,6 +793,56 @@ describe('createFrameSwitcher', () => {
       ).not.toHaveBeenCalled()
       expect(map.hasLayer(asLayer(first))).toBe(false)
       expect(second.options.opacity).toBe(1)
+    })
+  })
+
+  describe("shows a frame at its overlay's own opacity", () => {
+    it('at once for the first frame', () => {
+      const { switcher, first } = setUp()
+      first.options.opacity = 0.6
+
+      switcher.show(asLayer(first))
+
+      expect(first.options.opacity, 'an overlay made with { opacity: 0.6 } would show at full strength').toBe(0.6)
+    })
+
+    it('as the target of its fade-in, while the old frame fades out from its own', () => {
+      const { switcher, first, second } = setUp()
+      first.options.opacity = 0.6
+      second.options.opacity = 0.8
+      switcher.show(asLayer(first))
+
+      switcher.show(asLayer(second))
+
+      expect([first.lastFade().keyframes, second.lastFade().keyframes]).toEqual([
+        [0.6, 0],
+        [0, 0.8],
+      ])
+    })
+
+    it('when a frame comes back before its fade-out ends', () => {
+      const { switcher, first, second } = setUp()
+      first.options.opacity = 0.6
+      switcher.show(asLayer(first))
+      switcher.show(asLayer(second))
+      first.lastFade().progress = 0.5
+      second.lastFade().progress = 0.5
+
+      switcher.show(asLayer(first))
+
+      expect(first.lastFade().keyframes, 'from 0.3, halfway from 0.6 to 0').toEqual([0.3, 0.6])
+    })
+
+    it('and keeps a frame made with opacity 0 on the map', () => {
+      const { map, switcher, first, second } = setUp()
+      second.options.opacity = 0
+      switcher.show(asLayer(first))
+
+      switcher.show(asLayer(second))
+      first.lastFade().finish()
+
+      expect(second.animations, 'from 0 to 0 there is nothing to fade').toEqual([])
+      expect(map.hasLayer(asLayer(second)), 'a target of 0 would count as leaving').toBe(true)
     })
   })
 })
