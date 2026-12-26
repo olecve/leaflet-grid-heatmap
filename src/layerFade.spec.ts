@@ -34,8 +34,9 @@ function createAnimation(keyframes: Keyframe[], options: KeyframeAnimationOption
   const animation = {
     keyframes: keyframes.map(keyframe => keyframe.opacity),
     duration: options.duration,
-    progress: null as number | null,
-    currentTime: null as number | null,
+    progress: 0 as number | null,
+    currentTime: 0 as number | null,
+    startTime: null as number | null,
     playState: 'running' as AnimationPlayState,
     effect: { getComputedTiming: () => ({ progress: animation.progress }) },
     onfinish: null as (() => void) | null,
@@ -89,6 +90,7 @@ function createLayer() {
   return layer
 }
 
+const paneOf = (map: ReturnType<typeof createMap>) => [...map.panes.keys()][0]
 const asMap = (map: ReturnType<typeof createMap>) => map as unknown as L.Map
 const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L.ImageOverlay
 
@@ -544,6 +546,7 @@ describe('createFrameSwitcher', () => {
     const { map, switcher, first, second } = setUp()
     switcher.show(asLayer(first))
     switcher.show(asLayer(second))
+    first.lastFade().startTime = 0.2 * FADE_MS
     first.lastFade().currentTime = 0.8 * FADE_MS
 
     vi.advanceTimersByTime(2 * FADE_MS)
@@ -576,5 +579,24 @@ describe('createFrameSwitcher', () => {
     switcher.show(asLayer(first))
 
     expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
+  })
+
+  it('moves an overlay that is on the map into its pane when it shows it', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+    map.addLayer(asLayer(first))
+    first.options.opacity = 1
+    switcher.show(asLayer(second))
+
+    switcher.show(asLayer(first))
+
+    expect(first.options.pane, 'in its own pane, it would not add up with the other frames').toBe(paneOf(map))
+    expect(first.image.style.mixBlendMode).toBe('plus-lighter')
+    expect(first.lastFade().keyframes, 'from its own opacity, 1, the map would go too bright').toEqual([0, 1])
+    first.lastFade().finish()
+    switcher.show(asLayer(second))
+    first.lastFade().finish()
+    expect(first.options.opacity, 'it gets its own opacity back when it goes').toBe(1)
   })
 })

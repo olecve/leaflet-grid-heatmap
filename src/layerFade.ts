@@ -101,7 +101,6 @@ export function createFrameSwitcher(map: L.Map) {
     const fade = fades.get(layer)
     if (!fade) return layer.options.opacity ?? 1
     if (fade.animation.playState === 'finished') return fade.to
-    // An animation has no progress before its first frame.
     const progress = fade.animation.effect?.getComputedTiming().progress ?? 0
     return fade.from + (fade.to - fade.from) * progress
   }
@@ -131,7 +130,8 @@ export function createFrameSwitcher(map: L.Map) {
     const fallback = () => {
       const elapsed = animation.currentTime
       // An animation starts at the next rendered frame, which a long task can delay, so a running fade gets its time.
-      if (!waitedForLateStart && typeof elapsed === 'number' && elapsed < FADE_MS) {
+      // Before that frame, its start time is null and its current time 0.
+      if (!waitedForLateStart && animation.startTime !== null && typeof elapsed === 'number' && elapsed < FADE_MS) {
         waitedForLateStart = true
         const fade = fades.get(layer)
         if (fade?.animation === animation) fade.fallback = setTimeout(fallback, FADE_MS - elapsed + FADE_MS / 2)
@@ -142,17 +142,27 @@ export function createFrameSwitcher(map: L.Map) {
     fades.set(layer, { animation, from, to, fallback: setTimeout(fallback, 2 * FADE_MS) })
   }
 
+  function isOwnFrameOnMap(layer: L.ImageOverlay): boolean {
+    return restoreFrames.has(layer) && map.hasLayer(layer)
+  }
+
+  function takeFrame(layer: L.ImageOverlay, opacity: number) {
+    // An overlay on the map that the switcher did not add is in its own pane, with normal blending.
+    if (map.hasLayer(layer)) map.removeLayer(layer)
+    addFrame(layer, opacity)
+  }
+
   function showAtOnce(layer: L.ImageOverlay) {
     // Added up with a frame at full opacity, a frame still fading out would make the map too bright.
     for (const frame of [...frames]) if (frame !== layer) removeFrame(frame)
     stopFade(layer)
-    if (map.hasLayer(layer)) layer.setOpacity(1)
-    else addFrame(layer, 1)
+    if (isOwnFrameOnMap(layer)) layer.setOpacity(1)
+    else takeFrame(layer, 1)
     frames.add(layer)
   }
 
   function crossfadeTo(layer: L.ImageOverlay | null) {
-    if (layer && !map.hasLayer(layer)) addFrame(layer, 0)
+    if (layer && !isOwnFrameOnMap(layer)) takeFrame(layer, 0)
     if (layer) {
       // Last in the set is the frame shown last, so the frames that fade out are in the order they were shown.
       frames.delete(layer)
