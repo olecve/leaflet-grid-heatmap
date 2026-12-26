@@ -20,7 +20,7 @@ const map = L.map('mapid').fitBounds([
   [LATITUDES[0], LONGITUDES[0]],
   [LATITUDES[LATITUDES.length - 1], LONGITUDES[LONGITUDES.length - 1]],
 ])
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map)
 map.attributionControl.setPrefix(false)
