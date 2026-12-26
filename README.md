@@ -37,19 +37,11 @@ With TypeScript, also install the Leaflet types, which the types of this package
 npm install --save-dev @types/leaflet@^1.9
 ```
 
-Import the stylesheet once. It holds the fade transition:
-
-```js
-import '@olecve/leaflet-grid-heatmap/layerFade.css'
-```
-
 ## Example
 
 ```js
 import { createFrameCache, createFrameSwitcher, createHeatmapImage, parseColor } from '@olecve/leaflet-grid-heatmap'
 import L from 'leaflet'
-
-import '@olecve/leaflet-grid-heatmap/layerFade.css'
 
 const map = L.map('map').setView([60, 30], 6)
 map.attributionControl.setPrefix(false)
@@ -104,13 +96,16 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     thresholds. Use it to line the image up with contours of a grid whose border was emptied that way. Without it, every
     grid point counts.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
-  one. The first one shows at once. When the user prefers reduced motion, the frames switch without a fade. The switcher
-  shows the overlays in a pane of its own, `switcher.pane`, and blends them with `plus-lighter`, so two frames halfway
-  through a fade add up to one whole frame. The pane has a z-index of 350, between the tiles and the overlay pane, so
-  vectors draw over the data. To change that, set `switcher.pane.style.zIndex`. A removed frame gets its own pane and
-  normal blending back. Pass overlays that are not on the map yet: one that already is stays in its own pane, with
-  normal blending. With `preferCanvas: true`, the canvas of the overlay pane covers the frames, so for interactive
-  frames raise `switcher.pane.style.zIndex` above 400.
+  one over 500 ms. The first one shows at once. When the user prefers reduced motion, the tab is hidden, or the browser
+  has no Web Animations API, the frames switch without a fade. The switcher shows the overlays in a pane of its own,
+  `switcher.pane`, and blends them with `plus-lighter`. Each fade starts where its frame is, so the frames of the
+  switcher add up to one whole frame all through a fade, also when the steps come faster than the fade. The pane has a
+  z-index of 350, between the tiles and the overlay pane, so vectors draw over the data. To change that, set
+  `switcher.pane.style.zIndex`. A frame that the switcher added gets its own pane, blending and opacity back when it
+  goes. A frame that other code removes is no longer the switcher's. On steps faster than the fade, at most 3 frames are
+  on the map: the oldest goes, and the next oldest takes over its opacity. An overlay that is already on the map moves
+  into the pane when it is shown. With `preferCanvas: true`, the canvas of the overlay pane covers the frames, so for
+  interactive frames raise `switcher.pane.style.zIndex` above 400.
 - `createFrameCache()` gives `getOrBuild(frame, key, build)`. It builds a value once for each frame object and key, and
   forgets it when the frame object is garbage collected.
 - `createThresholdContours({ latitudes, longitudes, values, thresholds })` gives the same bands as GeoJSON

@@ -1,7 +1,7 @@
 import L from 'leaflet'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { FADE_MS, FADING_FRAME_CLASS, createFrameSwitcher } from './layerFade.js'
+import { FADE_MS, createFrameSwitcher } from './layerFade.js'
 
 type FakeLayer = ReturnType<typeof createLayer>
 
@@ -30,8 +30,35 @@ function createMap({ hasView = true } = {}) {
   }
 }
 
+function createAnimation(keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+  const animation = {
+    keyframes: keyframes.map(keyframe => keyframe.opacity),
+    duration: options.duration,
+    progress: 0 as number | null,
+    currentTime: 0 as number | null,
+    startTime: null as number | null,
+    playState: 'running' as AnimationPlayState,
+    effect: { getComputedTiming: () => ({ progress: animation.progress }) },
+    onfinish: null as (() => void) | null,
+    cancel: vi.fn(() => {
+      animation.playState = 'idle'
+    }),
+    finish: () => {
+      animation.playState = 'finished'
+      animation.onfinish?.()
+    },
+  }
+  return animation
+}
+
 function createLayer() {
   const element = document.createElement('img')
+  const animations: ReturnType<typeof createAnimation>[] = []
+  element.animate = vi.fn((keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
+    const animation = createAnimation(keyframes, options)
+    animations.push(animation)
+    return animation as unknown as Animation
+  }) as unknown as typeof element.animate
   const handlers = new Map<string, (() => void)[]>()
   let added = false
   const layer = {
@@ -50,11 +77,10 @@ function createLayer() {
       if (event === 'add') added = true
       ;[...(handlers.get(event) ?? [])].forEach(handler => handler())
     },
-    opacity: 1,
-    fadingWhenOpacitySet: [] as boolean[],
+    animations,
+    lastFade: () => animations.at(-1)!,
     setOpacity: vi.fn((opacity: number) => {
-      layer.opacity = opacity
-      layer.fadingWhenOpacitySet.push(element.classList.contains(FADING_FRAME_CLASS))
+      layer.options.opacity = opacity
       element.style.opacity = String(opacity)
     }),
     addTo: vi.fn((map: ReturnType<typeof createMap>) => map.addLayer(layer as unknown as L.Layer)),
@@ -64,6 +90,7 @@ function createLayer() {
   return layer
 }
 
+const paneOf = (map: ReturnType<typeof createMap>) => [...map.panes.keys()][0]
 const asMap = (map: ReturnType<typeof createMap>) => map as unknown as L.Map
 const asLayer = (layer: ReturnType<typeof createLayer>) => layer as unknown as L.ImageOverlay
 
@@ -88,30 +115,83 @@ describe('createFrameSwitcher', () => {
 
     switcher.show(asLayer(first))
 
-    expect(first.setOpacity.mock.calls, 'a fade-in would leave the map without a heatmap for a moment').toEqual([[1]])
+    expect(first.animations, 'a fade-in would leave the map without a heatmap for a moment').toEqual([])
+    expect(first.options.opacity).toBe(1)
     expect(map.hasLayer(asLayer(first))).toBe(true)
   })
 
-  it('crossfades to the next frame and removes the old one after the fade', () => {
+  it('crossfades to the next frame and removes the old one when its fade ends', () => {
     const { map, switcher, first, second } = setUp()
     switcher.show(asLayer(first))
 
     switcher.show(asLayer(second))
-    expect(second.setOpacity.mock.calls).toEqual([[0], [1]])
-    expect(first.opacity).toBe(0)
+    expect([first.lastFade().keyframes, second.lastFade().keyframes]).toEqual([
+      [1, 0],
+      [0, 1],
+    ])
+    expect([first.lastFade().duration, second.lastFade().duration]).toEqual([FADE_MS, FADE_MS])
+    expect([first.options.opacity, second.options.opacity], 'the opacity each frame keeps after its fade').toEqual([
+      0, 1,
+    ])
     expect(map.hasLayer(asLayer(first)), 'the old frame stays on the map while it fades out').toBe(true)
 
-    vi.advanceTimersByTime(FADE_MS)
+    first.lastFade().finish()
     expect(map.hasLayer(asLayer(first))).toBe(false)
   })
 
-  it('gives every frame the fade class, the first one too, so that it fades out on the next step', () => {
-    const { switcher, first, second } = setUp()
+  it('starts every fade of a fast step where its frame is, so the opacities still add up to 1', () => {
+    const { map, switcher, first, second } = setUp()
+    const third = createLayer()
     switcher.show(asLayer(first))
-    expect(first.image.classList.contains(FADING_FRAME_CLASS)).toBe(true)
-
     switcher.show(asLayer(second))
-    expect(second.image.classList.contains(FADING_FRAME_CLASS)).toBe(true)
+    first.lastFade().progress = 0.3
+    second.lastFade().progress = 0.3
+
+    switcher.show(asLayer(third))
+
+    const fades = [first, second, third].map(layer => layer.lastFade())
+    expect(fades.map(fade => fade.keyframes)).toEqual([
+      [0.7, 0],
+      [0.3, 0],
+      [0, 1],
+    ])
+    expect(
+      fades.map(fade => fade.duration),
+      'with one duration for all, the opacities stay at a sum of 1 all through the fade',
+    ).toEqual([FADE_MS, FADE_MS, FADE_MS])
+
+    fades.forEach(fade => fade.finish())
+    expect([first, second, third].map(layer => map.hasLayer(asLayer(layer)))).toEqual([false, false, true])
+  })
+
+  it('keeps a frame that comes back before its fade-out ends, and fades it up from where it is', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    const fadeOut = first.lastFade()
+    fadeOut.progress = 0.5
+    second.lastFade().progress = 0.5
+
+    switcher.show(asLayer(first))
+
+    expect(fadeOut.cancel, 'the old fade-out would remove the frame when it ends').toHaveBeenCalled()
+    expect(first.lastFade().keyframes).toEqual([0.5, 1])
+    expect(second.lastFade().keyframes).toEqual([0.5, 0])
+    expect(first.addTo, 'the frame was still on the map, so it is not added again').toHaveBeenCalledTimes(1)
+    first.lastFade().finish()
+    expect(map.hasLayer(asLayer(first))).toBe(true)
+  })
+
+  it('takes a fade that has not drawn its first frame yet as still at its start', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+
+    switcher.show(asLayer(first))
+
+    expect(first.lastFade().cancel).toHaveBeenCalled()
+    expect(first.animations, 'still at opacity 1, the frame needs no fade').toHaveLength(1)
+    expect(map.hasLayer(asLayer(second)), 'still at opacity 0, the frame goes at once').toBe(false)
   })
 
   it('sets no inline transition, so that Leaflet moves the image at once after a zoom', () => {
@@ -125,20 +205,6 @@ describe('createFrameSwitcher', () => {
     ).toEqual(['', ''])
   })
 
-  it('keeps a frame that comes back before its fade-out ends', () => {
-    const { map, switcher, first, second } = setUp()
-    switcher.show(asLayer(first))
-    switcher.show(asLayer(second))
-
-    vi.advanceTimersByTime(FADE_MS / 2)
-    switcher.show(asLayer(first))
-    vi.advanceTimersByTime(FADE_MS)
-
-    expect(map.hasLayer(asLayer(first)), 'a fast step or a step back shows the same frame again').toBe(true)
-    expect(first.opacity).toBe(1)
-    expect(first.addTo, 'the frame was still on the map, so it is not added again').toHaveBeenCalledTimes(1)
-  })
-
   it('removes the shown frame at once when cleared', () => {
     const { map, switcher, first } = setUp()
     switcher.show(asLayer(first))
@@ -148,48 +214,7 @@ describe('createFrameSwitcher', () => {
     expect(map.hasLayer(asLayer(first)), 'the contours replace the image at once when the player stops').toBe(false)
   })
 
-  it('fades a new frame in, with the fade class on before its opacity goes to 1', () => {
-    const { switcher, first, second } = setUp()
-    switcher.show(asLayer(first))
-    switcher.show(asLayer(second))
-
-    expect(second.fadingWhenOpacitySet, 'without the class at that moment, the frame shows at once').toEqual([
-      false,
-      true,
-    ])
-  })
-
-  it('shows a fading-out frame that comes back after an empty frame at once', () => {
-    const { switcher, first } = setUp()
-    switcher.show(asLayer(first))
-    switcher.show(null)
-
-    vi.advanceTimersByTime(FADE_MS / 2)
-    switcher.show(asLayer(first))
-
-    expect(first.opacity).toBe(1)
-    expect(first.fadingWhenOpacitySet.at(-1), 'with the class on, the frame would fade up from 0').toBe(false)
-    expect(first.image.classList.contains(FADING_FRAME_CLASS), 'it fades out on the next step').toBe(true)
-  })
-
-  it('applies opacity 1 to a fading-out frame that comes back before the fade class goes back on', () => {
-    const { switcher, first } = setUp()
-    switcher.show(asLayer(first))
-    switcher.show(null)
-    const flush = vi.spyOn(window, 'getComputedStyle')
-    const addClass = vi.spyOn(first.image.classList, 'add')
-
-    switcher.show(asLayer(first))
-
-    const opacityAt = first.setOpacity.mock.invocationCallOrder.at(-1)!
-    const classAt = addClass.mock.invocationCallOrder.at(-1)!
-    expect(
-      flush.mock.invocationCallOrder.some(order => order > opacityAt && order < classAt),
-      'without a style flush between them, the browser fades the frame up from 0',
-    ).toBe(true)
-  })
-
-  it('removes the frames that still fade out when cleared', () => {
+  it('removes the frames that still fade out when cleared, and stops their fades', () => {
     const { map, switcher, first, second } = setUp()
     const third = createLayer()
     switcher.show(asLayer(first))
@@ -202,18 +227,34 @@ describe('createFrameSwitcher', () => {
       [first, second, third].map(layer => map.hasLayer(asLayer(layer))),
       'the old frames would stay on the map until their fade ends',
     ).toEqual([false, false, false])
+    expect(
+      [first, second, third].map(layer => layer.lastFade().cancel.mock.calls.length),
+      'a fade that runs on would remove its frame later',
+    ).toEqual([1, 1, 1])
   })
 
-  it('leaves only the last frame after fast steps', () => {
-    const { map, switcher, first, second } = setUp()
-    const third = createLayer()
+  it('fades the shown frame out after an empty frame', () => {
+    const { switcher, first } = setUp()
     switcher.show(asLayer(first))
-    switcher.show(asLayer(second))
-    switcher.show(asLayer(third))
 
-    vi.advanceTimersByTime(FADE_MS)
+    switcher.show(null)
 
-    expect([first, second, third].map(layer => map.hasLayer(asLayer(layer)))).toEqual([false, false, true])
+    expect(first.lastFade().keyframes).toEqual([1, 0])
+  })
+
+  it('shows a fading-out frame that comes back after an empty frame at once', () => {
+    const { map, switcher, first } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(null)
+    const fadeOut = first.lastFade()
+    fadeOut.progress = 0.5
+
+    switcher.show(asLayer(first))
+
+    expect(fadeOut.cancel, 'the frame would keep fading out').toHaveBeenCalled()
+    expect(first.animations).toHaveLength(1)
+    expect(first.options.opacity).toBe(1)
+    expect(map.hasLayer(asLayer(first))).toBe(true)
   })
 
   it('does nothing when an empty frame follows nothing', () => {
@@ -225,15 +266,27 @@ describe('createFrameSwitcher', () => {
     expect(map.removeLayer).not.toHaveBeenCalled()
   })
 
-  it('removes the old frame at once while the system asks for reduced motion', () => {
+  it('switches at once while the system asks for reduced motion', () => {
     const { map, switcher, first, second } = setUp()
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }))
     switcher.show(asLayer(first))
 
     switcher.show(asLayer(second))
-    vi.advanceTimersByTime(0)
 
     expect(map.hasLayer(asLayer(first)), 'the setting is read at each step, not once at page load').toBe(false)
+    expect(second.animations).toEqual([])
+    expect(second.options.opacity).toBe(1)
+  })
+
+  it('switches at once in a browser without the Web Animations API', () => {
+    const { map, switcher, first, second } = setUp()
+    for (const layer of [first, second]) layer.image.animate = undefined as unknown as typeof layer.image.animate
+    switcher.show(asLayer(first))
+
+    switcher.show(asLayer(second))
+
+    expect(map.hasLayer(asLayer(first)), 'with no animation to end, the old frame would never go').toBe(false)
+    expect(second.options.opacity).toBe(1)
   })
 
   it('adds the frames up in an isolated pane of its own, so a crossfade does not go pale', () => {
@@ -286,7 +339,7 @@ describe('createFrameSwitcher', () => {
 
     switcher.show(asLayer(first))
     switcher.show(asLayer(second))
-    vi.advanceTimersByTime(FADE_MS)
+    first.lastFade().finish()
     expect(first.options.pane, 'the pane of the switcher exists only on its map').toBe('myPane')
 
     switcher.clear()
@@ -320,7 +373,7 @@ describe('createFrameSwitcher', () => {
 
     switcher.show(asLayer(first))
     switcher.show(asLayer(second))
-    vi.advanceTimersByTime(FADE_MS)
+    first.lastFade().finish()
 
     expect(first.options.pane, 'Leaflet throws when it adds a layer with no pane').toBe('overlayPane')
   })
@@ -381,5 +434,169 @@ describe('createFrameSwitcher', () => {
     switcher.clear()
 
     expect(first.image.style.mixBlendMode).toBe('multiply')
+  })
+
+  it('switches at once in a hidden tab, so the old frames do not stay on the map', () => {
+    const { map, switcher, first, second } = setUp()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    switcher.show(asLayer(first))
+
+    switcher.show(asLayer(second))
+
+    expect(second.animations, 'a hidden tab runs no animation frames, so the fade would not end').toEqual([])
+    expect(map.hasLayer(asLayer(first))).toBe(false)
+    expect(second.options.opacity).toBe(1)
+  })
+
+  it('fades a frame removed outside the switcher in from 0 when it is shown again', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    const oldFade = first.lastFade()
+    oldFade.progress = 0.4
+
+    map.removeLayer(asLayer(first))
+    expect(oldFade.cancel).toHaveBeenCalled()
+
+    switcher.show(asLayer(first))
+    expect(first.lastFade().keyframes, 'from the old opacity, 0.6, the map would go too bright').toEqual([0, 1])
+  })
+
+  it('keeps a frame shown again when the finish event of its stopped fade-out still comes', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    const fadeOut = first.lastFade()
+    fadeOut.progress = 0.5
+
+    switcher.show(asLayer(first))
+    fadeOut.finish()
+
+    expect(map.hasLayer(asLayer(first)), 'the old fade-out would remove the shown frame').toBe(true)
+    first.lastFade().progress = 0.5
+    switcher.show(asLayer(second))
+    expect(first.lastFade().keyframes, 'the fade-in is still the current fade of the frame').toEqual([0.75, 0])
+  })
+
+  it('removes a frame whose fade-out never ends, as in an iframe off screen', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+
+    vi.advanceTimersByTime(2 * FADE_MS)
+
+    expect(map.hasLayer(asLayer(first)), 'each step would leave one more frame on the map').toBe(false)
+    expect(map.hasLayer(asLayer(second))).toBe(true)
+  })
+
+  it('does not remove a frame shown again when the fallback of its stopped fade-out comes', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().progress = 0.5
+    second.lastFade().progress = 0.5
+
+    switcher.show(asLayer(first))
+    first.lastFade().finish()
+    vi.advanceTimersByTime(2 * FADE_MS)
+
+    expect(map.hasLayer(asLayer(first))).toBe(true)
+  })
+
+  it('gives a removed frame the opacity it had before', () => {
+    const { switcher, first, second } = setUp()
+    first.options.opacity = 0.7
+
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().finish()
+
+    expect(first.options.opacity, 'faded out to 0, the overlay could not be seen elsewhere').toBe(0.7)
+  })
+
+  it('shows the shown frame again after other code removed it', () => {
+    const { map, switcher, first } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+
+    switcher.show(asLayer(first))
+
+    expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
+    expect(first.options.opacity).toBe(1)
+  })
+
+  it('keeps at most 3 frames on fast steps, with opacities that still add up to 1', () => {
+    const { map, switcher } = setUp()
+    const layers = Array.from({ length: 8 }, () => createLayer())
+    switcher.show(asLayer(layers[0]))
+
+    for (const layer of layers.slice(1)) {
+      for (const frame of layers) if (frame.animations.length > 0) frame.lastFade().progress = 0.5
+      switcher.show(asLayer(layer))
+
+      const onMap = layers.filter(frame => map.hasLayer(asLayer(frame)))
+      expect(onMap.length, 'each step keeps a share of every old frame, so they would pile up').toBeLessThanOrEqual(3)
+      const starts = onMap.map(frame => Number(frame.lastFade().keyframes[0]))
+      expect(starts.reduce((sum, start) => sum + start, 0)).toBeCloseTo(1, 10)
+    }
+    expect(map.hasLayer(asLayer(layers[0])), 'the oldest frames go first').toBe(false)
+  })
+
+  it('gives a fade that started late, after a long task, the time it has left', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    first.lastFade().startTime = 0.2 * FADE_MS
+    first.lastFade().currentTime = 0.8 * FADE_MS
+
+    vi.advanceTimersByTime(2 * FADE_MS)
+    expect(map.hasLayer(asLayer(first)), 'cut short, the old frame would go at once at opacity 0.2').toBe(true)
+
+    vi.advanceTimersByTime(FADE_MS)
+    expect(map.hasLayer(asLayer(first)), 'a fade that never ends still goes in the end').toBe(false)
+  })
+
+  it('leaves a frame that other code removed and added back to that code', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+    map.addLayer(asLayer(first))
+
+    switcher.show(asLayer(second))
+
+    expect(map.hasLayer(asLayer(first)), 'the switcher let the frame go when other code removed it').toBe(true)
+    expect(first.animations).toEqual([])
+    expect(second.options.opacity, 'with no frame of the switcher on the map, the new one shows at once').toBe(1)
+  })
+
+  it('shows the shown frame again after other code removed it before the map had a view', () => {
+    const map = createMap({ hasView: false })
+    const switcher = createFrameSwitcher(asMap(map))
+    const first = createLayer()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+
+    switcher.show(asLayer(first))
+
+    expect(map.hasLayer(asLayer(first)), 'the map would stay empty').toBe(true)
+  })
+
+  it('moves an overlay that is on the map into its pane when it shows it', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    map.removeLayer(asLayer(first))
+    map.addLayer(asLayer(first))
+    first.options.opacity = 1
+    switcher.show(asLayer(second))
+
+    switcher.show(asLayer(first))
+
+    expect(first.options.pane, 'in its own pane, it would not add up with the other frames').toBe(paneOf(map))
+    expect(first.image.style.mixBlendMode).toBe('plus-lighter')
+    expect(first.lastFade().keyframes, 'from its own opacity, 1, the map would go too bright').toEqual([0, 1])
+    first.lastFade().finish()
+    switcher.show(asLayer(second))
+    first.lastFade().finish()
+    expect(first.options.opacity, 'it gets its own opacity back when it goes').toBe(1)
   })
 })
