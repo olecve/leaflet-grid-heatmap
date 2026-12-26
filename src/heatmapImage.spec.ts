@@ -16,9 +16,11 @@ import {
   gridPosition,
   gridValues,
   heatmapPixels,
+  keptIndices,
   linearThresholds,
   parseColor,
   pixelsPerCell,
+  reduceGrid,
   renderPixels,
   rowPositions,
   stackBands,
@@ -220,14 +222,51 @@ describe('pixelsPerCell', () => {
     expect(pixelsPerCell(129, 111)).toBe(4)
   })
 
-  it('gives a large grid fewer pixels per cell', () => {
+  it('gives a large grid fewer pixels per cell, but at least 1', () => {
     expect(pixelsPerCell(401, 100)).toBe(2)
     expect(pixelsPerCell(1025, 100)).toBe(1)
   })
+})
 
-  it('gives a grid of more than 1024 cells less than 1 pixel per cell, so the image stays 1024 pixels wide', () => {
-    expect(pixelsPerCell(2049, 100), 'at 1 pixel per cell, the image would be 2048 pixels wide').toBe(0.5)
-    expect(pixelsPerCell(100, 4097)).toBe(0.25)
+describe('keptIndices', () => {
+  it('keeps every point of an axis of at most 1024 cells', () => {
+    expect(keptIndices(1025)).toEqual(Array.from({ length: 1025 }, (_, k) => k))
+  })
+
+  it('keeps every step-th point and the last of a longer axis', () => {
+    expect(keptIndices(2049), 'every second of 2048 cells').toEqual(Array.from({ length: 1025 }, (_, k) => 2 * k))
+    const kept = keptIndices(2050)
+    expect(kept.length - 1, 'cells that stay').toBeLessThanOrEqual(1024)
+    expect([kept[0], kept[1], kept.at(-2), kept.at(-1)], 'every third, and the last').toEqual([0, 3, 2046, 2049])
+  })
+})
+
+describe('reduceGrid', () => {
+  const axis = (points: number) => Array.from({ length: points }, (_, k) => k)
+
+  it('gives a grid of at most 1024 cells as it is', () => {
+    const values = new Float64Array([1, 2, 3, 4])
+    expect(reduceGrid(values, [0, 1], [0, 1]).values).toBe(values)
+  })
+
+  it('gives each kept point the largest value of the points nearest to it', () => {
+    const longitudes = axis(2049)
+    const values = new Float64Array(2 * 2049).fill(NaN)
+    values[3] = 7
+    values[2049 + 3] = 2
+    values[2049 + 4] = 9
+
+    const reduced = reduceGrid(values, [0, 1], longitudes)
+
+    expect(reduced.longitudes.slice(0, 3)).toEqual([0, 2, 4])
+    expect(Array.from(reduced.values.slice(0, 3)), 'point 3 is nearest to kept point 2').toEqual([NaN, 7, NaN])
+    expect(Array.from(reduced.values.slice(1025, 1028)), 'a tie goes to the lower kept point').toEqual([NaN, 2, 9])
+  })
+
+  it('keeps the first and last points of each axis, so the bounds stay', () => {
+    const reduced = reduceGrid(new Float64Array(3000 * 2), [10, 20], axis(3000))
+    expect([reduced.longitudes[0], reduced.longitudes.at(-1)]).toEqual([0, 2999])
+    expect(reduced.latitudes).toEqual([10, 20])
   })
 })
 
@@ -629,19 +668,52 @@ describe('createHeatmapImage', () => {
     expect(createImageData).toHaveBeenCalledWith(width, height)
   })
 
-  it('keeps the image of a grid of 2000 by 1000 points within 1024 pixels on each axis', () => {
+  it('keeps the image of a grid of 2000 by 1000 points within 1024 pixels on each axis, with its values drawn', () => {
+    // A block of 4 by 4 grid points, not one lone point, which fades out within its first cell.
+    const corner = (west: number, south: number, value: number) =>
+      Array.from({ length: 16 }, (_, k): [number, number, number] => [
+        Math.round((west + (k % 4) * 0.01) * 100) / 100,
+        Math.round((south + Math.floor(k / 4) * 0.01) * 100) / 100,
+        value,
+      ])
     const longitudes = Array.from({ length: 2000 }, (_, k) => k * 0.01)
     const latitudes = Array.from({ length: 1000 }, (_, k) => 40 + k * 0.01)
     const image = heatmapPixels({
       ...options,
-      geoJson: points([0, 40, 1], [19.99, 49.99, 5]),
+      geoJson: points(...corner(0, 40, 1), ...corner(19.96, 49.96, 5)),
       grid: { latitudes, longitudes },
     })!
+    const alphaAt = (x: number, y: number) => image.pixels[(y * image.width + x) * 4 + 3]
 
     expect([image.width, image.height], 'at 1 pixel per cell, the canvas would be 1999 by 999 pixels').toEqual([
-      1024, 512,
+      1000, 999,
     ])
-    expect(image.pixels.length).toBe(1024 * 512 * 4)
+    expect(
+      [alphaAt(0, image.height - 1), alphaAt(image.width - 1, 0)],
+      'the values at the south-west and north-east corners',
+    ).not.toContain(0)
+  })
+
+  it('keeps a peak one grid column wide on a grid of more than 1024 cells', () => {
+    const longitudes = Array.from({ length: 2049 }, (_, k) => k / 100)
+    const latitudes = [50, 51, 52]
+    const features = latitudes.flatMap(latitude =>
+      longitudes.map((longitude, column): [number, number, number] => [longitude, latitude, column === 1000 ? 9 : 1]),
+    )
+    const image = heatmapPixels({
+      ...options,
+      geoJson: points(...features),
+      grid: { latitudes, longitudes },
+      thresholds: [1, 5],
+      bandColor: threshold => (threshold === 5 ? [255, 0, 0, 1] : [0, 0, 255, 1]),
+    })!
+    const row = Math.floor(image.height / 2)
+    const reds = Array.from({ length: image.width }, (_, x) => image.pixels[(row * image.width + x) * 4])
+
+    expect(
+      reds.some(red => red === 255),
+      'a sample at every second column would step over it',
+    ).toBe(true)
   })
 
   it('gives no image when the browser cannot encode a canvas this large', () => {

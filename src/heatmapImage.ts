@@ -5,8 +5,8 @@ import { finiteValue } from './finiteValue.js'
 import { type GridAxis, axisOfCoordinates, gapToRun, nearestIndex } from './gridAxis.js'
 
 const MAX_SCALE = 4 // Output pixels per grid cell on each axis, so the bands stay smooth between grid points.
-// A larger grid gets fewer pixels per cell, below 1 if it must, so the image stays fast to build and encode, and within
-// the canvas limits of browsers.
+// A larger grid gets fewer pixels per cell, so the image stays fast to build and encode, and within the canvas limits of
+// browsers. A grid of more cells is reduced first.
 const MAX_IMAGE_SIZE = 1024
 export const MAX_LATITUDE = 85.0511287798 // L.Projection.SphericalMercator clamps to it, so Web Mercator stays square.
 
@@ -76,21 +76,23 @@ export function heatmapPixels<T>({
 }: HeatmapOptions<T>): HeatmapPixels | null {
   const longitudeAxis = axisOfCoordinates(grid?.longitudes ?? geoJson.features.map(f => f.geometry.coordinates[0]))
   const latitudeAxis = axisOfCoordinates(grid?.latitudes ?? geoJson.features.map(f => f.geometry.coordinates[1]))
-  const longitudes = longitudeAxis.points
-  const latitudes = latitudeAxis.points
-  if (longitudes.length < 2 || latitudes.length < 2) return null
-  if (latitudes[0] >= MAX_LATITUDE || latitudes[latitudes.length - 1] <= -MAX_LATITUDE) return null
+  const gridLongitudes = longitudeAxis.points
+  const gridLatitudes = latitudeAxis.points
+  if (gridLongitudes.length < 2 || gridLatitudes.length < 2) return null
+  if (gridLatitudes[0] >= MAX_LATITUDE || gridLatitudes[gridLatitudes.length - 1] <= -MAX_LATITUDE) return null
 
-  const values = gridValues({ geoJson, getProperty, latitudes: latitudeAxis, longitudes: longitudeAxis })
-  if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
-  const { min, max } = valueRange(values)
+  const gridValuesOfPoints = gridValues({ geoJson, getProperty, latitudes: latitudeAxis, longitudes: longitudeAxis })
+  if (emptyBorder) emptyGridBorder(gridValuesOfPoints, gridLatitudes.length, gridLongitudes.length)
+  const { min, max } = valueRange(gridValuesOfPoints)
   if (!(max >= min)) return null
+  const { latitudes, longitudes, values } = reduceGrid(gridValuesOfPoints, gridLatitudes, gridLongitudes)
+  if (emptyBorder) emptyGridBorder(values, latitudes.length, longitudes.length)
   if (emptyValue !== undefined) fillEmpty(values, emptyValue)
 
   const bandThresholds = typeof thresholds === 'number' ? countedThresholds(min, max, thresholds) : thresholds
   const scale = pixelsPerCell(longitudes.length, latitudes.length)
-  const width = imageSize(longitudes.length, scale)
-  const height = imageSize(latitudes.length, scale)
+  const width = (longitudes.length - 1) * scale
+  const height = (latitudes.length - 1) * scale
   const pixels = renderPixels({
     latitudes,
     longitudes,
@@ -169,13 +171,56 @@ function fillEmpty(values: Float64Array, emptyValue: number): void {
 }
 
 export function pixelsPerCell(columns: number, rows: number): number {
-  const cells = Math.max(columns - 1, rows - 1)
-  if (cells > MAX_IMAGE_SIZE) return MAX_IMAGE_SIZE / cells
-  return Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / cells))
+  return Math.max(1, Math.min(MAX_SCALE, Math.floor(MAX_IMAGE_SIZE / Math.max(columns - 1, rows - 1))))
 }
 
-function imageSize(points: number, scale: number): number {
-  return Math.max(1, Math.round((points - 1) * scale))
+/** Every step-th index of an axis of the given number of points, and its last, so at most MAX_IMAGE_SIZE cells stay. */
+export function keptIndices(points: number): number[] {
+  const step = Math.ceil((points - 1) / MAX_IMAGE_SIZE)
+  const kept: number[] = []
+  for (let index = 0; index < points - 1; index += step) kept.push(index)
+  kept.push(points - 1)
+  return kept
+}
+
+/** For each index of the axis, the position in kept of the nearest kept index. */
+function nearestKept(points: number, kept: number[]): Int32Array {
+  const owner = new Int32Array(points)
+  let k = 0
+  for (let index = 0; index < points; index++) {
+    while (k + 1 < kept.length && kept[k + 1] - index < index - kept[k]) k++
+    owner[index] = k
+  }
+  return owner
+}
+
+/**
+ * A grid of at most MAX_IMAGE_SIZE cells on each axis. Each kept point takes the largest value of the points nearest to
+ * it, so a narrow peak still shows, where a sample between the points would step over it.
+ */
+export function reduceGrid(
+  values: Float64Array,
+  latitudes: number[],
+  longitudes: number[],
+): { latitudes: number[]; longitudes: number[]; values: Float64Array } {
+  if (Math.max(latitudes.length, longitudes.length) - 1 <= MAX_IMAGE_SIZE) return { latitudes, longitudes, values }
+  const keptRows = keptIndices(latitudes.length)
+  const keptColumns = keptIndices(longitudes.length)
+  const rowOwner = nearestKept(latitudes.length, keptRows)
+  const columnOwner = nearestKept(longitudes.length, keptColumns)
+  const reduced = new Float64Array(keptRows.length * keptColumns.length).fill(NaN)
+  for (let row = 0; row < latitudes.length; row++) {
+    for (let column = 0; column < longitudes.length; column++) {
+      const value = values[row * longitudes.length + column]
+      const at = rowOwner[row] * keptColumns.length + columnOwner[column]
+      if (value > reduced[at] || Number.isNaN(reduced[at])) reduced[at] = value
+    }
+  }
+  return {
+    latitudes: keptRows.map(row => latitudes[row]),
+    longitudes: keptColumns.map(column => longitudes[column]),
+    values: reduced,
+  }
 }
 
 /** The fractional grid column of the middle of each pixel column, evenly spaced in longitude. */
@@ -330,15 +375,16 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   canvas.height = height
   const context = canvas.getContext('2d')
   if (!context) return null
+  let image: ImageData
   try {
-    const image = context.createImageData(width, height)
-    image.data.set(pixels)
-    context.putImageData(image, 0, 0)
+    image = context.createImageData(width, height)
   } catch (error) {
     // A browser that cannot give a canvas this large throws here.
     if (error instanceof RangeError) return null
     throw error
   }
+  image.data.set(pixels)
+  context.putImageData(image, 0, 0)
   const url = canvas.toDataURL('image/png')
   // A browser that cannot encode a canvas this large gives an empty data URL.
   return url === 'data:,' ? null : url
