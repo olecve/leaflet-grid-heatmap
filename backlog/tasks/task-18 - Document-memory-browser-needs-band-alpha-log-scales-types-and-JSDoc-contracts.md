@@ -6,9 +6,9 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-26T11:47:41Z'
-updated_date: '2026-12-26T16:52:40Z'
+updated_date: '2026-12-26T17:39:48Z'
 field_updated_at:
-  content: '2026-12-26T16:52:40.268Z'
+  content: '2026-12-26T17:39:48.538Z'
 labels:
   - review
 milestone: m-0
@@ -35,4 +35,5 @@ Docs gaps of the second full review. Each item is one criterion below. The switc
 - [ ] #4 README: an example with log-spaced thresholds
 - [ ] #5 README: the exported types BandColor, HeatmapImage, HeatmapOptions and ThresholdContour
 - [ ] #6 JSDoc: BandColor, parseColor, HeatmapImage and ThresholdContour have JSDoc that ships in dist/*.d.ts, and createHeatmapImage states its contract
+- [ ] #7 README: the memory a grid takes before any reduction, 16 bytes per grid point, so a grid of 20000 × 20000 points needs about 6 GB
 <!-- AC:END -->
