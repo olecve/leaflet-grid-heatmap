@@ -79,9 +79,10 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   across it. Each kept point takes the largest value of the points nearest to it, after `emptyValue` fills the empty
   ones, so a peak one point wide still shows, but the image reads higher than the grid between peaks. The first and last
   points keep only their own values, so an emptied border stays empty. `edgeFade` still counts cells of the grid as
-  given, while the fade next to an empty point spans half a cell of the reduced grid. Rows are spaced evenly in Web
-  Mercator, not in latitude, so on a grid that spans many latitudes, a cell near the equator gets fewer pixels than one
-  near a pole. The options are:
+  given, while the fade next to an empty point spans half a cell of the reduced grid. An empty point next to a value
+  takes that value there, so a gap one point wide closes, and the image and the contours of the same grid line up only
+  on a grid of at most 1024 cells on each axis. Rows are spaced evenly in Web Mercator, not in latitude, so on a grid
+  that spans many latitudes, a cell near the equator gets fewer pixels than one near a pole. The options are:
   - `geoJson`: a `FeatureCollection` of points.
   - `getProperty(properties)`: the value of a feature. A numeric string counts as its number. Any other value that is
     not a finite number, such as `null`, `NaN` or `Infinity`, counts as empty.
@@ -100,8 +101,8 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
     image stops at the edges, which shows as a straight line where the values there are high.
   - `emptyBorder`: when `true`, empties the first row and column of the grid and the last two of each, before the
-    thresholds. Use it to line the image up with contours of a grid whose border was emptied that way. Without it, every
-    grid point counts.
+    thresholds. Use it to line the image up with contours of a grid whose border was emptied that way, on a grid of at
+    most 1024 cells on each axis. Without it, every grid point counts.
 - `createFrameSwitcher(map)` gives `show(layer)` and `clear()`. `show` crossfades from the shown image overlay to a new
   one over 500 ms. A frame fades in to the opacity that its overlay has when the switcher takes it: 1 unless the overlay
   was made with another, for example `L.imageOverlay(url, bounds, { opacity: 0.7 })`. A later `setOpacity` on an overlay
@@ -124,12 +125,13 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   `MultiPolygon`s, one for each threshold, for example for an SVG layer on a still map. `values` is row by row, rows
   from `latitudes`, with `null` for an empty grid point. An empty grid point, or a value that is not a finite number,
   counts as 0 here, while the image fades out around it. Pass `emptyValue: 0` to `createHeatmapImage` for an image that
-  matches the polygons. The polygons use the axes as given, so give both the same grid, without coordinates 0.00001° or
-  less apart. Polygons have no edge fade, so they stop at the edges of the grid. Exterior rings run counterclockwise and
-  holes clockwise, as RFC 7946 asks, for any order of the axes. d3-geo expects the opposite order, so reverse each ring
-  before you draw the polygons with it. `values` must have one row for each latitude and one value in each row for each
-  longitude, or the function throws a `RangeError` that names the first row that does not match. Once it matches, an
-  axis with fewer than 2 points gives no polygons.
+  matches the polygons, on a grid of at most 1024 cells on each axis, which the image does not reduce. The polygons use
+  the axes as given, so give both the same grid, without coordinates 0.00001° or less apart. Polygons have no edge fade,
+  so they stop at the edges of the grid. Exterior rings run counterclockwise and holes clockwise, as RFC 7946 asks, for
+  any order of the axes. d3-geo expects the opposite order, so reverse each ring before you draw the polygons with it.
+  `values` must have one row for each latitude and one value in each row for each longitude, or the function throws a
+  `RangeError` that names the first row that does not match. Once it matches, an axis with fewer than 2 points gives no
+  polygons.
 - `parseColor(color)` turns `#rrggbb` or `rgb(r, g, b)` into `[r, g, b]`.
 
 ## License

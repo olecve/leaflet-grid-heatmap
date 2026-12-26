@@ -49,7 +49,8 @@ export type HeatmapOptions<T> = {
   edgeFade?: number
   /**
    * Empties the first row and column of the grid and the last two of each, before the thresholds, so the image lines up
-   * with contours of a grid whose border was emptied that way. Without it, every grid point counts.
+   * with contours of a grid whose border was emptied that way, on a grid of at most 1024 cells on each axis. Without it,
+   * every grid point counts.
    */
   emptyBorder?: boolean
 }
@@ -391,6 +392,9 @@ function encodePng(pixels: Uint8ClampedArray, width: number, height: number): st
   image.data.set(pixels)
   context.putImageData(image, 0, 0)
   const url = canvas.toDataURL('image/png')
+  // iOS Safari counts every canvas against one memory limit until it is collected, so a long animation would run out.
+  canvas.width = 0
+  canvas.height = 0
   // A browser that cannot encode a canvas this large gives an empty data URL.
   return url === 'data:,' ? null : url
 }

@@ -664,7 +664,13 @@ describe('createHeatmapImage', () => {
     const getContext = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue(context as unknown as CanvasRenderingContext2D)
-    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA')
+    let encodedSize: number[] = []
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      encodedSize = [this.width, this.height]
+      return 'data:image/png;base64,AAAA'
+    })
 
     const image = createHeatmapImage(options)
 
@@ -676,7 +682,10 @@ describe('createHeatmapImage', () => {
     const { width, height } = heatmapPixels(options)!
     const canvas = getContext.mock.contexts[0] as HTMLCanvasElement
     expect([width, height], 'a grid of 3 by 2 points gives an image wider than high').toEqual([8, 4])
-    expect([canvas.width, canvas.height], 'swapped, the image would be drawn on its side').toEqual([width, height])
+    expect(encodedSize, 'swapped, the image would be drawn on its side').toEqual([width, height])
+    expect([canvas.width, canvas.height], 'iOS Safari keeps the memory of a canvas until it is collected').toEqual([
+      0, 0,
+    ])
     expect(createImageData).toHaveBeenCalledWith(width, height)
   })
 
@@ -758,28 +767,33 @@ describe('createHeatmapImage', () => {
       ).toBe(255)
     })
 
-    it('counts edgeFade in cells of the grid as given', () => {
-      const fadeWidthOf = (columns: number, edgeFade: number) => {
-        const axis = Array.from({ length: columns }, (_, k) => k / 100)
+    it('counts edgeFade in cells of the grid as given, on each axis', () => {
+      const fadeWidthsOf = (columns: number, rows: number, edgeFade: number) => {
+        const longitudes = Array.from({ length: columns }, (_, k) => (k * 20) / (columns - 1))
+        const latitudes = Array.from({ length: rows }, (_, k) => (k * 20) / (rows - 1))
         const image = heatmapPixels({
           ...options,
-          geoJson: points([axis[0], axis[0], 1], [axis.at(-1)!, axis.at(-1)!, 1]),
-          grid: { latitudes: axis, longitudes: axis },
+          geoJson: points([0, 0, 1], [20, 20, 1]),
+          grid: { latitudes, longitudes },
           thresholds: [0],
           bandColor: () => [255, 0, 0, 1],
           emptyValue: 1,
           edgeFade,
         })!
-        const row = Math.floor(image.height / 2)
-        const alphas = Array.from({ length: image.width }, (_, x) => image.pixels[(row * image.width + x) * 4 + 3])
-        const full = Math.max(...alphas)
-        return alphas.findIndex(alpha => alpha === full) / image.width
+        const alphaAt = (x: number, y: number) => image.pixels[(y * image.width + x) * 4 + 3]
+        const across = Array.from({ length: image.width }, (_, x) => alphaAt(x, Math.floor(image.height / 2)))
+        const down = Array.from({ length: image.height }, (_, y) => alphaAt(Math.floor(image.width / 2), y))
+        const full = Math.max(...across)
+        return [across.indexOf(full) / image.width, down.indexOf(full) / image.height]
       }
 
-      expect(
-        fadeWidthOf(2049, 64),
-        'a fade of 64 of 2048 grid cells spans as much of the image as 32 of 1024',
-      ).toBeCloseTo(fadeWidthOf(1025, 32), 2)
+      const [columnFade, rowFade] = fadeWidthsOf(1025, 2049, 32)
+      const [unreducedColumnFade, unreducedRowFade] = fadeWidthsOf(1025, 1025, 32)
+      expect(columnFade, 'the columns are not reduced').toBeCloseTo(unreducedColumnFade, 2)
+      expect(rowFade, 'a fade of 32 of 2048 grid rows spans half as much of the image as 32 of 1024').toBeCloseTo(
+        unreducedRowFade / 2,
+        2,
+      )
     })
   })
 
