@@ -1,9 +1,12 @@
 ---
 id: TASK-15
 title: Set CI permissions and use the OSM tile URL without {s} in the demo
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26T11:47:37Z'
+updated_date: '2026-12-26T12:22:23Z'
+field_updated_at:
+  status: '2026-12-26T12:22:23.848Z'
 labels:
   - review
 milestone: m-0
@@ -14,6 +17,9 @@ ordinal: 15000
 workflow_history:
   - at: '2026-12-26T11:47:38Z'
     status: To Do
+  - at: '2026-12-26T12:22:23Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description
