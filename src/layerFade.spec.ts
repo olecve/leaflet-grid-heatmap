@@ -219,7 +219,10 @@ describe('createFrameSwitcher', () => {
       [first, second, third].map(layer => map.hasLayer(asLayer(layer))),
       'the old frames would stay on the map until their fade ends',
     ).toEqual([false, false, false])
-    expect([first, second, third].every(layer => layer.lastFade().cancel.mock.calls.length === 1)).toBe(true)
+    expect(
+      [first, second, third].map(layer => layer.lastFade().cancel.mock.calls.length),
+      'a fade that runs on would remove its frame later',
+    ).toEqual([1, 1, 1])
   })
 
   it('fades the shown frame out after an empty frame', () => {
@@ -423,5 +426,47 @@ describe('createFrameSwitcher', () => {
     switcher.clear()
 
     expect(first.image.style.mixBlendMode).toBe('multiply')
+  })
+
+  it('switches at once in a hidden tab, so the old frames do not stay on the map', () => {
+    const { map, switcher, first, second } = setUp()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    switcher.show(asLayer(first))
+
+    switcher.show(asLayer(second))
+
+    expect(second.animations, 'a hidden tab runs no animation frames, so the fade would not end').toEqual([])
+    expect(map.hasLayer(asLayer(first))).toBe(false)
+    expect(second.options.opacity).toBe(1)
+  })
+
+  it('fades a frame removed outside the switcher in from 0 when it is shown again', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    const oldFade = first.lastFade()
+    oldFade.progress = 0.4
+
+    map.removeLayer(asLayer(first))
+    expect(oldFade.cancel).toHaveBeenCalled()
+
+    switcher.show(asLayer(first))
+    expect(first.lastFade().keyframes, 'from the old opacity, 0.6, the map would go too bright').toEqual([0, 1])
+  })
+
+  it('keeps a frame shown again when the finish event of its stopped fade-out still comes', () => {
+    const { map, switcher, first, second } = setUp()
+    switcher.show(asLayer(first))
+    switcher.show(asLayer(second))
+    const fadeOut = first.lastFade()
+    fadeOut.progress = 0.5
+
+    switcher.show(asLayer(first))
+    fadeOut.finish()
+
+    expect(map.hasLayer(asLayer(first)), 'the old fade-out would remove the shown frame').toBe(true)
+    first.lastFade().progress = 0.5
+    switcher.show(asLayer(second))
+    expect(first.lastFade().keyframes, 'the fade-in is still the current fade of the frame').toEqual([0.75, 0])
   })
 })

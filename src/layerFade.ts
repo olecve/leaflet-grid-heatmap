@@ -6,6 +6,11 @@ function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function canFade(element: HTMLElement): boolean {
+  // A hidden tab runs no animation frames, so a fade there would not end, and the old frames would stay on the map.
+  return typeof element.animate === 'function' && !document.hidden && !prefersReducedMotion()
+}
+
 // Above the tile pane at 200 and below the overlay pane at 400, so borders and other vectors draw over the data.
 const FRAME_PANE_Z_INDEX = '350'
 
@@ -51,6 +56,9 @@ export function createFrameSwitcher(map: L.Map) {
     // Leaflet reuses the image, and the pane exists only on this map, so the overlay must be as it was to go elsewhere.
     const restore = () => {
       restoreFrames.delete(layer)
+      // Removed outside the switcher, the frame must not fade from an old opacity when it is shown again.
+      stopFade(layer)
+      frames.delete(layer)
       layer.off('add', blend)
       layer.off('remove', restore)
       const element = layer.getElement()
@@ -91,7 +99,7 @@ export function createFrameSwitcher(map: L.Map) {
     stopFade(layer)
     layer.setOpacity(to)
     const element = layer.getElement()
-    if (!element || typeof element.animate !== 'function' || prefersReducedMotion() || from === to) {
+    if (!element || !canFade(element) || from === to) {
       if (to === 0) removeFrame(layer)
       return
     }
@@ -101,6 +109,8 @@ export function createFrameSwitcher(map: L.Map) {
     const animation = element.animate([{ opacity: from }, { opacity: to }], { duration: FADE_MS, easing: 'linear' })
     fades.set(layer, { animation, from, to })
     animation.onfinish = () => {
+      // A finish event can come after the fade was stopped and the frame was shown again.
+      if (fades.get(layer)?.animation !== animation) return
       fades.delete(layer)
       if (to === 0) removeFrame(layer)
     }
