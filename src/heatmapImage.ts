@@ -259,13 +259,14 @@ export function edgeAlpha(weight: number): number {
 
 /**
  * The alpha and value of a pixel that covers empty points, written to pixel as [alpha, value]. The alpha is the mean
- * edge alpha over its samples, each in the cell it falls in. Where the pixel middle is drawn, with an edge alpha above 0,
- * the value is the one there, as for a pixel that needs no samples. Elsewhere it is the largest among the drawn samples,
- * so a lone value whose cell the middle misses, or a narrow peak, stays visible as it does through reduceGrid.
+ * edge alpha over its samples, each in the cell it falls in and weighted by rowWeights and columnWeights, or equally
+ * where they are undefined. Where the pixel middle is drawn, with an edge alpha above 0, the value is the one there, as
+ * for a pixel that needs no samples. Elsewhere it is the largest among the drawn samples, so a lone value whose cell
+ * the middle misses, or a narrow peak, stays visible as it does through reduceGrid.
  *
- * In one pixel row the row samples are the same, so pixels whose column samples fall at the same offsets in their
- * cells, over cells with the same empty corners, share the coverage and the drawn samples through cache, which the
- * caller clears for each row.
+ * In one pixel row the row samples are the same, so pixels with equal column weights whose column samples fall at the
+ * same offsets in their cells, over cells with the same empty corners, share the coverage and the drawn samples through
+ * cache, which the caller clears for each row.
  */
 export function coveredPixel(
   values: Float64Array,
@@ -278,6 +279,8 @@ export function coveredPixel(
   pixel: Float64Array,
   cache?: Map<number, Map<number, Map<number, DrawnSamples>>>,
   masks: Uint8Array = cornerMasks(values, rows, columns),
+  rowWeights?: Float64Array,
+  columnWeights?: Float64Array,
 ): void {
   const firstRowCell = cellOf(rowSamples[0], rows)
   const lastRowCell = cellOf(rowSamples[rowSamples.length - 1], rows)
@@ -286,7 +289,12 @@ export function coveredPixel(
   const columnSpan = lastColumnCell - firstColumnCell
   let byMasks: Map<number, DrawnSamples> | undefined
   let maskKey = 0
-  if (cache && (lastRowCell - firstRowCell + 1) * (columnSpan + 1) <= 9) {
+  if (
+    cache &&
+    !columnWeights &&
+    columnSamples.length < 16 &&
+    (lastRowCell - firstRowCell + 1) * (columnSpan + 1) <= 9
+  ) {
     for (let i = firstRowCell; i <= lastRowCell; i++)
       for (let j = firstColumnCell; j <= lastColumnCell; j++) maskKey = maskKey * 16 + masks[i * (columns - 1) + j]
     const step = columnSamples.length > 1 ? columnSamples[1] - columnSamples[0] : 0
@@ -314,6 +322,8 @@ export function coveredPixel(
     }
   }
   let alphaSum = 0
+  const rowShare = 1 / rowSamples.length
+  const columnShare = 1 / columnSamples.length
   const drawn: number[] = []
   for (let sy = 0; sy < rowSamples.length; sy++) {
     const row = rowSamples[sy]
@@ -328,13 +338,13 @@ export function coveredPixel(
       const weight = maskWeight(mask, ti, tj)
       const alpha = edgeAlpha(weight)
       if (alpha === 0) continue
-      alphaSum += alpha
+      alphaSum += alpha * (rowWeights ? rowWeights[sy] : rowShare) * (columnWeights ? columnWeights[sx] : columnShare)
       if (!isEndOfDrawnRun(masks, maskRow, ti, columnSamples, sx, columnCell, columns)) continue
       cornerWeights(mask, ti, tj, weight, scratchWeights)
       drawn.push((rowCell - firstRowCell) * columns + columnCell - firstColumnCell, ...scratchWeights)
     }
   }
-  const samples = { coverage: alphaSum / (rowSamples.length * columnSamples.length), drawn: Float64Array.from(drawn) }
+  const samples = { coverage: alphaSum, drawn: Float64Array.from(drawn) }
   byMasks?.set(maskKey, samples)
   finishPixel(
     values,
@@ -467,32 +477,75 @@ export function cornerMasks(values: Float64Array, rows: number, columns: number)
 }
 
 /**
- * For each pixel on an axis: the first and last grid points its area touches, and where its samples fall, one for each
- * 1/MAX_SCALE cell, so a pixel that spans several cells samples each of them.
+ * For each pixel on an axis, from the fractional grid positions of its edges: the first and last grid points its area
+ * touches, where its samples fall, one for each 1/MAX_SCALE cell, and their weights. Neighbor pixels share an edge, so
+ * every grid position is in the area of a pixel. The weight of a sample is the share of the map width of the pixel that
+ * it stands for, with mapCoordinate giving the map coordinate at a grid position, so a narrow cell of an uneven axis
+ * counts for its width, not for its share of the samples. It is undefined where the samples stand for equal widths.
  */
 export function pixelFootprints(
-  positions: Float64Array,
+  edges: Float64Array,
   points: number,
-): { first: Int32Array; last: Int32Array; samples: Float64Array[] } {
-  const first = new Int32Array(positions.length)
-  const last = new Int32Array(positions.length)
+  mapCoordinate: (position: number) => number,
+): { first: Int32Array; last: Int32Array; samples: Float64Array[]; weights: (Float64Array | undefined)[] } {
+  const pixels = edges.length - 1
+  const first = new Int32Array(pixels)
+  const last = new Int32Array(pixels)
   const samples: Float64Array[] = []
-  for (let k = 0; k < positions.length; k++) {
-    const before = Math.max(0, k - 1)
-    const after = Math.min(positions.length - 1, k + 1)
-    const cells = after > before ? Math.abs(positions[after] - positions[before]) / (after - before) : 1
+  const weights: (Float64Array | undefined)[] = []
+  for (let k = 0; k < pixels; k++) {
+    const start = Math.max(0, Math.min(edges[k], edges[k + 1]))
+    const end = Math.min(points - 1, Math.max(edges[k], edges[k + 1]))
+    const cells = end - start
     // A quarter sample of slack, so a pixel row at 4 per cell that Web Mercator stretches a little keeps 1 sample.
     const count = Math.max(1, Math.ceil(cells * MAX_SCALE - 0.25))
     // A small margin, so a pixel whose edges fall on grid points does not reach into the cells beyond them.
-    first[k] = Math.max(0, Math.floor(positions[k] - cells / 2 + 1e-9))
-    last[k] = Math.min(points - 1, Math.ceil(positions[k] + cells / 2 - 1e-9))
-    samples.push(
-      Float64Array.from({ length: count }, (_, s) =>
-        Math.min(points - 1, Math.max(0, positions[k] + ((s + 0.5) / count - 0.5) * cells)),
-      ),
-    )
+    first[k] = Math.max(0, Math.floor(start + 1e-9))
+    last[k] = Math.min(points - 1, Math.max(first[k], Math.ceil(end - 1e-9)))
+    samples.push(Float64Array.from({ length: count }, (_, s) => start + ((s + 0.5) / count) * cells))
+    weights.push(sampleWidths(start, cells, count, mapCoordinate))
   }
-  return { first, last, samples }
+  return { first, last, samples, weights }
+}
+
+function sampleWidths(
+  start: number,
+  cells: number,
+  count: number,
+  mapCoordinate: (position: number) => number,
+): Float64Array | undefined {
+  const width = Math.abs(mapCoordinate(start + cells) - mapCoordinate(start))
+  if (count === 1 || !(width > 0)) return undefined
+  const shares = Float64Array.from(
+    { length: count },
+    (_, s) =>
+      Math.abs(mapCoordinate(start + ((s + 1) / count) * cells) - mapCoordinate(start + (s / count) * cells)) / width,
+  )
+  return shares.every(share => Math.abs(share * count - 1) < 1e-9) ? undefined : shares
+}
+
+/** The map coordinate at a fractional grid position, between the coordinates of the axis. */
+export function axisCoordinate(axis: number[], position: number): number {
+  const low = Math.min(Math.floor(position), axis.length - 2)
+  return axis[low] + (position - low) * (axis[low + 1] - axis[low])
+}
+
+/** The fractional grid column of each edge between pixel columns, from the west edge to the east edge. */
+export function columnEdges(longitudes: number[], width: number): Float64Array {
+  const west = longitudes[0]
+  const east = longitudes[longitudes.length - 1]
+  return Float64Array.from({ length: width + 1 }, (_, x) =>
+    gridPosition(longitudes, west + (x / width) * (east - west)),
+  )
+}
+
+/** The fractional grid row of each edge between pixel rows, from the north edge to the south edge, in Mercator y. */
+export function rowEdges(latitudes: number[], height: number): Float64Array {
+  const northY = mercatorY(latitudes[latitudes.length - 1])
+  const southY = mercatorY(latitudes[0])
+  return Float64Array.from({ length: height + 1 }, (_, y) =>
+    gridPosition(latitudes, latitudeOfMercatorY(northY + (y / height) * (southY - northY))),
+  )
 }
 
 /** A smoothstep, so the fade has no visible start. */
@@ -551,8 +604,12 @@ export function renderPixels({
   }
   const rows = latitudes.length
   const hasGaps = values.some(Number.isNaN)
-  const columnFootprint = hasGaps ? pixelFootprints(columnOfPixel, columns) : undefined
-  const rowFootprint = hasGaps ? pixelFootprints(rowOfPixel, rows) : undefined
+  const columnFootprint = hasGaps
+    ? pixelFootprints(columnEdges(longitudes, width), columns, position => axisCoordinate(longitudes, position))
+    : undefined
+  const rowFootprint = hasGaps
+    ? pixelFootprints(rowEdges(latitudes, height), rows, position => mercatorY(axisCoordinate(latitudes, position)))
+    : undefined
   const rowCache = new Map<number, Map<number, Map<number, DrawnSamples>>>()
   const masks = hasGaps ? cornerMasks(values, rows, columns) : new Uint8Array(0)
   const blend = new Float64Array(2)
@@ -607,6 +664,8 @@ export function renderPixels({
           blend,
           rowCache,
           masks,
+          rowFootprint.weights[y],
+          columnFootprint.weights[x],
         )
         coverage = blend[0]
         value = blend[1]
