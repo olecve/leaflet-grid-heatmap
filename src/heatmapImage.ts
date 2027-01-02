@@ -258,46 +258,169 @@ export function edgeAlpha(weight: number): number {
 }
 
 /**
- * The mean edge alpha over a pixel in a cell with an empty corner, from rowSamples × columnSamples samples. ti and tj
- * place the middle of the pixel in the cell, and rowCells and columnCells give its size in cells. So a coarse image
- * covers as much as one at MAX_SCALE pixels per cell, and a lone value shows where no pixel middle comes near it.
+ * The blend of the values of the corners around a fractional grid position that have a value, and their weight, written
+ * to blend as [weight, value]. The weight is 0, and the value NaN, where no corner has a value.
  */
-export function coveredEdgeAlpha(
-  corners: [boolean, boolean, boolean, boolean],
-  ti: number,
-  tj: number,
-  rowCells: number,
-  columnCells: number,
-  rowSamples: number,
-  columnSamples: number,
-): number {
-  let sum = 0
-  for (let sy = 0; sy < rowSamples; sy++) {
-    const si = Math.min(1, Math.max(0, ti + ((sy + 0.5) / rowSamples - 0.5) * rowCells))
-    for (let sx = 0; sx < columnSamples; sx++) {
-      const sj = Math.min(1, Math.max(0, tj + ((sx + 0.5) / columnSamples - 0.5) * columnCells))
-      let weight = 0
-      if (corners[0]) weight += (1 - si) * (1 - sj)
-      if (corners[1]) weight += (1 - si) * sj
-      if (corners[2]) weight += si * (1 - sj)
-      if (corners[3]) weight += si * sj
-      sum += edgeAlpha(weight)
-    }
+function blendAt(
+  values: Float64Array,
+  rows: number,
+  columns: number,
+  row: number,
+  column: number,
+  blend: Float64Array,
+) {
+  const i0 = Math.min(Math.floor(row), rows - 2)
+  const j0 = Math.min(Math.floor(column), columns - 2)
+  const ti = row - i0
+  const tj = column - j0
+  const v00 = values[i0 * columns + j0]
+  const v01 = values[i0 * columns + j0 + 1]
+  const v10 = values[(i0 + 1) * columns + j0]
+  const v11 = values[(i0 + 1) * columns + j0 + 1]
+  const base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
+  let weight = 0
+  let offsetSum = 0
+  // Offsets from one corner, so equal corners blend to exactly their value, not 1 ulp below a threshold that equals it.
+  if (!Number.isNaN(v00)) {
+    weight += (1 - ti) * (1 - tj)
+    offsetSum += (v00 - base) * (1 - ti) * (1 - tj)
   }
-  return sum / (rowSamples * columnSamples)
+  if (!Number.isNaN(v01)) {
+    weight += (1 - ti) * tj
+    offsetSum += (v01 - base) * (1 - ti) * tj
+  }
+  if (!Number.isNaN(v10)) {
+    weight += ti * (1 - tj)
+    offsetSum += (v10 - base) * ti * (1 - tj)
+  }
+  if (!Number.isNaN(v11)) {
+    weight += ti * tj
+    offsetSum += (v11 - base) * ti * tj
+  }
+  blend[0] = weight
+  blend[1] = weight > 0 ? base + offsetSum / weight : NaN
 }
 
-/** The size in cells of each pixel on an axis, and its samples for coveredEdgeAlpha: one for each 1/MAX_SCALE cell. */
-function pixelSizesAndSamples(positions: Float64Array): { cells: Float64Array; samples: Int32Array } {
-  const cells = new Float64Array(positions.length)
-  const samples = new Int32Array(positions.length)
+const sampleBlend = new Float64Array(2)
+
+/**
+ * The alpha and value of a pixel that covers empty points, written to pixel as [alpha, value]. The alpha is the mean edge
+ * alpha over its samples, each in the cell it falls in. The value is the one at its middle, or, where its middle has no
+ * weight on any value, the one of the sample with the most weight.
+ */
+export function coveredPixel(
+  values: Float64Array,
+  rows: number,
+  columns: number,
+  rowSamples: Float64Array,
+  columnSamples: Float64Array,
+  rowMiddle: number,
+  columnMiddle: number,
+  pixel: Float64Array,
+): void {
+  let alphaSum = 0
+  let bestWeight = 0
+  let bestRow = rowMiddle
+  let bestColumn = columnMiddle
+  const cellOf = (position: number, points: number) => Math.min(Math.floor(position), points - 2)
+  const i0 = cellOf(rowSamples[0], rows)
+  const j0 = cellOf(columnSamples[0], columns)
+  const inOneCell =
+    cellOf(rowSamples[rowSamples.length - 1], rows) === i0 &&
+    cellOf(columnSamples[columnSamples.length - 1], columns) === j0
+  const at = i0 * columns + j0
+  const has00 = !Number.isNaN(values[at])
+  const has01 = !Number.isNaN(values[at + 1])
+  const has10 = !Number.isNaN(values[at + columns])
+  const has11 = !Number.isNaN(values[at + columns + 1])
+  for (let sy = 0; sy < rowSamples.length; sy++) {
+    const row = rowSamples[sy]
+    const ti = row - i0
+    for (let sx = 0; sx < columnSamples.length; sx++) {
+      const column = columnSamples[sx]
+      let weight: number
+      if (inOneCell) {
+        const tj = column - j0
+        weight =
+          (has00 ? (1 - ti) * (1 - tj) : 0) +
+          (has01 ? (1 - ti) * tj : 0) +
+          (has10 ? ti * (1 - tj) : 0) +
+          (has11 ? ti * tj : 0)
+      } else {
+        weight = weightAt(values, rows, columns, row, column)
+      }
+      alphaSum += edgeAlpha(weight)
+      if (weight > bestWeight) {
+        bestWeight = weight
+        bestRow = row
+        bestColumn = column
+      }
+    }
+  }
+  pixel[0] = alphaSum / (rowSamples.length * columnSamples.length)
+  blendAt(values, rows, columns, rowMiddle, columnMiddle, sampleBlend)
+  if (sampleBlend[0] === 0) blendAt(values, rows, columns, bestRow, bestColumn, sampleBlend)
+  pixel[1] = sampleBlend[1]
+}
+
+/** The weight of the corners around a fractional grid position that have a value. */
+function weightAt(values: Float64Array, rows: number, columns: number, row: number, column: number): number {
+  const i0 = Math.min(Math.floor(row), rows - 2)
+  const j0 = Math.min(Math.floor(column), columns - 2)
+  const ti = row - i0
+  const tj = column - j0
+  const at = i0 * columns + j0
+  let weight = 0
+  if (!Number.isNaN(values[at])) weight += (1 - ti) * (1 - tj)
+  if (!Number.isNaN(values[at + 1])) weight += (1 - ti) * tj
+  if (!Number.isNaN(values[at + columns])) weight += ti * (1 - tj)
+  if (!Number.isNaN(values[at + columns + 1])) weight += ti * tj
+  return weight
+}
+
+/**
+ * For each pixel on an axis: the first and last grid points its area touches, and where its samples fall, one for each
+ * 1/MAX_SCALE cell, so a pixel that spans several cells samples each of them.
+ */
+export function pixelFootprints(
+  positions: Float64Array,
+  points: number,
+): { first: Int32Array; last: Int32Array; samples: Float64Array[] } {
+  const first = new Int32Array(positions.length)
+  const last = new Int32Array(positions.length)
+  const samples: Float64Array[] = []
   for (let k = 0; k < positions.length; k++) {
     const before = Math.max(0, k - 1)
     const after = Math.min(positions.length - 1, k + 1)
-    cells[k] = after > before ? Math.abs(positions[after] - positions[before]) / (after - before) : 1
-    samples[k] = Math.max(1, Math.round(cells[k] * MAX_SCALE))
+    const cells = after > before ? Math.abs(positions[after] - positions[before]) / (after - before) : 1
+    const count = Math.max(1, Math.ceil(cells * MAX_SCALE - 1e-9))
+    // A small margin, so a pixel whose edges fall on grid points does not reach into the cells beyond them.
+    first[k] = Math.max(0, Math.floor(positions[k] - cells / 2 + 1e-9))
+    last[k] = Math.min(points - 1, Math.ceil(positions[k] + cells / 2 - 1e-9))
+    samples.push(
+      Float64Array.from({ length: count }, (_, s) =>
+        Math.min(points - 1, Math.max(0, positions[k] + ((s + 0.5) / count - 0.5) * cells)),
+      ),
+    )
   }
-  return { cells, samples }
+  return { first, last, samples }
+}
+
+/** Counts of the empty points in each rectangle of the grid, from a table of sums over the rows and columns before. */
+function emptyPointCounter(values: Float64Array, rows: number, columns: number) {
+  const sums = new Int32Array((rows + 1) * (columns + 1))
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < columns; j++) {
+      const empty = Number.isNaN(values[i * columns + j]) ? 1 : 0
+      sums[(i + 1) * (columns + 1) + j + 1] =
+        empty + sums[i * (columns + 1) + j + 1] + sums[(i + 1) * (columns + 1) + j] - sums[i * (columns + 1) + j]
+    }
+  }
+  return (firstRow: number, lastRow: number, firstColumn: number, lastColumn: number): number =>
+    sums[(lastRow + 1) * (columns + 1) + lastColumn + 1] -
+    sums[firstRow * (columns + 1) + lastColumn + 1] -
+    sums[(lastRow + 1) * (columns + 1) + firstColumn] +
+    sums[firstRow * (columns + 1) + firstColumn]
 }
 
 /** A smoothstep, so the fade has no visible start. */
@@ -341,8 +464,6 @@ export function renderPixels({
   const columnOfPixel = columnPositions(longitudes, width)
   const rowOfPixel = rowPositions(latitudes, height)
   const columnFade = edgeFadeAlphas(columnOfPixel, 0, columns - 1, edgeFade)
-  const columnPixel = pixelSizesAndSamples(columnOfPixel)
-  const rowPixel = pixelSizesAndSamples(rowOfPixel)
   // Leaflet cuts the image off at MAX_LATITUDE, so the fade runs to there, not to the grid edge.
   const rowFade = edgeFadeAlphas(
     rowOfPixel,
@@ -356,68 +477,54 @@ export function renderPixels({
     columnOfCell[x] = Math.min(Math.floor(columnOfPixel[x]), columns - 2)
     columnWeight[x] = columnOfPixel[x] - columnOfCell[x]
   }
+  const rows = latitudes.length
+  const columnFootprint = pixelFootprints(columnOfPixel, columns)
+  const rowFootprint = pixelFootprints(rowOfPixel, rows)
+  const emptyPoints = emptyPointCounter(values, rows, columns)
+  const blend = new Float64Array(2)
   for (let y = 0; y < height; y++) {
-    const i0 = Math.min(Math.floor(rowOfPixel[y]), latitudes.length - 2)
+    const i0 = Math.min(Math.floor(rowOfPixel[y]), rows - 2)
     const ti = rowOfPixel[y] - i0
+    const firstRow = rowFootprint.first[y]
+    const lastRow = rowFootprint.last[y]
+    const rowSamples = rowFootprint.samples[y]
     for (let x = 0; x < width; x++) {
-      const j0 = columnOfCell[x]
-      const tj = columnWeight[x]
-      const v00 = values[i0 * columns + j0]
-      const v01 = values[i0 * columns + j0 + 1]
-      const v10 = values[(i0 + 1) * columns + j0]
-      const v11 = values[(i0 + 1) * columns + j0 + 1]
-      const w00 = (1 - ti) * (1 - tj)
-      const w01 = (1 - ti) * tj
-      const w10 = ti * (1 - tj)
-      const w11 = ti * tj
-      let base: number
-      let validWeight: number
-      let offsetSum: number
+      const firstColumn = columnFootprint.first[x]
+      const lastColumn = columnFootprint.last[x]
+      const empty = emptyPoints(firstRow, lastRow, firstColumn, lastColumn)
+      let value: number
       let coverage = 1
-      // NaN in any corner makes the sum NaN, so one check finds the common cell with four values.
-      if (!Number.isNaN(v00 + v01 + v10 + v11)) {
-        base = v00
-        validWeight = w00 + w01 + w10 + w11
-        offsetSum = (v01 - v00) * w01 + (v10 - v00) * w10 + (v11 - v00) * w11
+      if (empty === 0) {
+        const j0 = columnOfCell[x]
+        const tj = columnWeight[x]
+        const v00 = values[i0 * columns + j0]
+        const v01 = values[i0 * columns + j0 + 1]
+        const v10 = values[(i0 + 1) * columns + j0]
+        const v11 = values[(i0 + 1) * columns + j0 + 1]
+        const w01 = (1 - ti) * tj
+        const w10 = ti * (1 - tj)
+        const w11 = ti * tj
+        // A blend of the values themselves can round 1 ulp below equal corners, under a threshold that equals them. A
+        // blend of their offsets from one corner is exact there.
+        const offsetSum = (v01 - v00) * w01 + (v10 - v00) * w10 + (v11 - v00) * w11
+        value = v00 + offsetSum / ((1 - ti) * (1 - tj) + w01 + w10 + w11)
       } else {
-        base = !Number.isNaN(v00) ? v00 : !Number.isNaN(v01) ? v01 : !Number.isNaN(v10) ? v10 : v11
-        validWeight = 0
-        offsetSum = 0
-        if (!Number.isNaN(v00)) {
-          validWeight += w00
-          offsetSum += (v00 - base) * w00
-        }
-        if (!Number.isNaN(v01)) {
-          validWeight += w01
-          offsetSum += (v01 - base) * w01
-        }
-        if (!Number.isNaN(v10)) {
-          validWeight += w10
-          offsetSum += (v10 - base) * w10
-        }
-        if (!Number.isNaN(v11)) {
-          validWeight += w11
-          offsetSum += (v11 - base) * w11
-        }
-        coverage =
-          rowPixel.samples[y] * columnPixel.samples[x] === 1
-            ? edgeAlpha(validWeight)
-            : coveredEdgeAlpha(
-                [!Number.isNaN(v00), !Number.isNaN(v01), !Number.isNaN(v10), !Number.isNaN(v11)],
-                ti,
-                tj,
-                rowPixel.cells[y],
-                columnPixel.cells[x],
-                rowPixel.samples[y],
-                columnPixel.samples[x],
-              )
+        if (empty === (lastRow - firstRow + 1) * (lastColumn - firstColumn + 1)) continue
+        coveredPixel(
+          values,
+          rows,
+          columns,
+          rowSamples,
+          columnFootprint.samples[x],
+          rowOfPixel[y],
+          columnOfPixel[x],
+          blend,
+        )
+        coverage = blend[0]
+        value = blend[1]
       }
       const alpha = coverage * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
-      // A blend of the values themselves can round 1 ulp below equal corners, under a threshold that equals them. A blend
-      // of their offsets from one corner is exact there.
-      // A pixel whose middle is on an empty point can still cover a value, which then gives its color.
-      const value = validWeight > 0 ? base + offsetSum / validWeight : base
       const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
       if (alpha === 1) {
