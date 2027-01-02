@@ -4,9 +4,9 @@ title: Run a full review with a fresh agent before 0.1.0
 status: To Do
 assignee: []
 created_date: '2026-12-26T11:47:43Z'
-updated_date: '2026-12-26T17:29:30Z'
+updated_date: '2027-01-02T14:51:28Z'
 field_updated_at:
-  content: '2026-12-26T17:29:30.026Z'
+  content: '2027-01-02T14:51:28.549Z'
 labels:
   - review
 milestone: m-0
@@ -21,6 +21,7 @@ dependencies:
   - TASK-26
   - TASK-27
   - TASK-30
+  - TASK-31
 priority: high
 type: task
 ordinal: 9000
