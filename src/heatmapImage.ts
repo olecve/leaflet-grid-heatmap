@@ -305,8 +305,10 @@ const sampleBlend = new Float64Array(2)
 
 /**
  * The alpha and value of a pixel that covers empty points, written to pixel as [alpha, value]. The alpha is the mean edge
- * alpha over its samples, each in the cell it falls in. The value is the one at its middle, or, where its middle has no
- * weight on any value, the one of the sample with the most weight.
+ * alpha over its samples, each in the cell it falls in. The value is the one of the sample with the most weight, so a
+ * pixel shows the value it covers most, not a blend that no grid point has. In one pixel row the row samples are the
+ * same, so pixels with the same column samples in their cells, over cells with the same empty corners, share one result
+ * through cache, which the caller clears for each row.
  */
 export function coveredPixel(
   values: Float64Array,
@@ -314,68 +316,99 @@ export function coveredPixel(
   columns: number,
   rowSamples: Float64Array,
   columnSamples: Float64Array,
-  rowMiddle: number,
-  columnMiddle: number,
   pixel: Float64Array,
+  cache?: Map<number, Map<number, Float64Array>>,
+  masks: Uint8Array = cornerMasks(values, rows, columns),
 ): void {
+  const firstRowCell = cellOf(rowSamples[0], rows)
+  const lastRowCell = cellOf(rowSamples[rowSamples.length - 1], rows)
+  const firstColumnCell = cellOf(columnSamples[0], columns)
+  const lastColumnCell = cellOf(columnSamples[columnSamples.length - 1], columns)
+  let byMasks: Map<number, Float64Array> | undefined
+  let maskKey = 0
+  if (cache && (lastRowCell - firstRowCell + 1) * (lastColumnCell - firstColumnCell + 1) <= 9) {
+    for (let i = firstRowCell; i <= lastRowCell; i++)
+      for (let j = firstColumnCell; j <= lastColumnCell; j++) maskKey = maskKey * 16 + masks[i * (columns - 1) + j]
+    const patternKey =
+      Math.round((columnSamples[0] - firstColumnCell) * 1e6) * 256 +
+      columnSamples.length * 4 +
+      (lastColumnCell - firstColumnCell)
+    byMasks = cache.get(patternKey)
+    if (!byMasks) cache.set(patternKey, (byMasks = new Map()))
+    const known = byMasks.get(maskKey)
+    if (known) {
+      finishPixel(values, rows, columns, known[0], rowSamples[known[1]], columnSamples[known[2]], pixel)
+      return
+    }
+  }
   let alphaSum = 0
   let bestWeight = 0
-  let bestRow = rowMiddle
-  let bestColumn = columnMiddle
-  const cellOf = (position: number, points: number) => Math.min(Math.floor(position), points - 2)
-  const i0 = cellOf(rowSamples[0], rows)
-  const j0 = cellOf(columnSamples[0], columns)
-  const inOneCell =
-    cellOf(rowSamples[rowSamples.length - 1], rows) === i0 &&
-    cellOf(columnSamples[columnSamples.length - 1], columns) === j0
-  const at = i0 * columns + j0
-  const has00 = !Number.isNaN(values[at])
-  const has01 = !Number.isNaN(values[at + 1])
-  const has10 = !Number.isNaN(values[at + columns])
-  const has11 = !Number.isNaN(values[at + columns + 1])
+  let bestSy = 0
+  let bestSx = 0
   for (let sy = 0; sy < rowSamples.length; sy++) {
     const row = rowSamples[sy]
-    const ti = row - i0
+    const rowCell = cellOf(row, rows)
+    const ti = row - rowCell
+    const maskRow = rowCell * (columns - 1)
     for (let sx = 0; sx < columnSamples.length; sx++) {
       const column = columnSamples[sx]
-      let weight: number
-      if (inOneCell) {
-        const tj = column - j0
-        weight =
-          (has00 ? (1 - ti) * (1 - tj) : 0) +
-          (has01 ? (1 - ti) * tj : 0) +
-          (has10 ? ti * (1 - tj) : 0) +
-          (has11 ? ti * tj : 0)
-      } else {
-        weight = weightAt(values, rows, columns, row, column)
-      }
+      const columnCell = cellOf(column, columns)
+      const weight = maskWeight(masks[maskRow + columnCell], ti, column - columnCell)
       alphaSum += edgeAlpha(weight)
       if (weight > bestWeight) {
         bestWeight = weight
-        bestRow = row
-        bestColumn = column
+        bestSy = sy
+        bestSx = sx
       }
     }
   }
-  pixel[0] = alphaSum / (rowSamples.length * columnSamples.length)
-  blendAt(values, rows, columns, rowMiddle, columnMiddle, sampleBlend)
-  if (sampleBlend[0] === 0) blendAt(values, rows, columns, bestRow, bestColumn, sampleBlend)
+  const coverage = alphaSum / (rowSamples.length * columnSamples.length)
+  byMasks?.set(maskKey, Float64Array.of(coverage, bestSy, bestSx))
+  finishPixel(values, rows, columns, coverage, rowSamples[bestSy], columnSamples[bestSx], pixel)
+}
+
+function cellOf(position: number, points: number): number {
+  return Math.min(Math.floor(position), points - 2)
+}
+
+function finishPixel(
+  values: Float64Array,
+  rows: number,
+  columns: number,
+  coverage: number,
+  row: number,
+  column: number,
+  pixel: Float64Array,
+) {
+  pixel[0] = coverage
+  if (coverage === 0) return
+  blendAt(values, rows, columns, row, column, sampleBlend)
   pixel[1] = sampleBlend[1]
 }
 
-/** The weight of the corners around a fractional grid position that have a value. */
-function weightAt(values: Float64Array, rows: number, columns: number, row: number, column: number): number {
-  const i0 = Math.min(Math.floor(row), rows - 2)
-  const j0 = Math.min(Math.floor(column), columns - 2)
-  const ti = row - i0
-  const tj = column - j0
-  const at = i0 * columns + j0
-  let weight = 0
-  if (!Number.isNaN(values[at])) weight += (1 - ti) * (1 - tj)
-  if (!Number.isNaN(values[at + 1])) weight += (1 - ti) * tj
-  if (!Number.isNaN(values[at + columns])) weight += ti * (1 - tj)
-  if (!Number.isNaN(values[at + columns + 1])) weight += ti * tj
-  return weight
+function maskWeight(mask: number, ti: number, tj: number): number {
+  return (
+    (mask & 1 ? (1 - ti) * (1 - tj) : 0) +
+    (mask & 2 ? (1 - ti) * tj : 0) +
+    (mask & 4 ? ti * (1 - tj) : 0) +
+    (mask & 8 ? ti * tj : 0)
+  )
+}
+
+/** Per cell, the bits 1, 2, 4 and 8 for its corners with a value: first row first column, first row second column, then the second row. */
+export function cornerMasks(values: Float64Array, rows: number, columns: number): Uint8Array {
+  const masks = new Uint8Array((rows - 1) * (columns - 1))
+  for (let i = 0; i < rows - 1; i++) {
+    for (let j = 0; j < columns - 1; j++) {
+      const at = i * columns + j
+      masks[i * (columns - 1) + j] =
+        (Number.isNaN(values[at]) ? 0 : 1) |
+        (Number.isNaN(values[at + 1]) ? 0 : 2) |
+        (Number.isNaN(values[at + columns]) ? 0 : 4) |
+        (Number.isNaN(values[at + columns + 1]) ? 0 : 8)
+    }
+  }
+  return masks
 }
 
 /**
@@ -393,7 +426,8 @@ export function pixelFootprints(
     const before = Math.max(0, k - 1)
     const after = Math.min(positions.length - 1, k + 1)
     const cells = after > before ? Math.abs(positions[after] - positions[before]) / (after - before) : 1
-    const count = Math.max(1, Math.ceil(cells * MAX_SCALE - 1e-9))
+    // A quarter sample of slack, so a pixel row at 4 per cell that Web Mercator stretches a little keeps 1 sample.
+    const count = Math.max(1, Math.ceil(cells * MAX_SCALE - 0.25))
     // A small margin, so a pixel whose edges fall on grid points does not reach into the cells beyond them.
     first[k] = Math.max(0, Math.floor(positions[k] - cells / 2 + 1e-9))
     last[k] = Math.min(points - 1, Math.ceil(positions[k] + cells / 2 - 1e-9))
@@ -404,23 +438,6 @@ export function pixelFootprints(
     )
   }
   return { first, last, samples }
-}
-
-/** Counts of the empty points in each rectangle of the grid, from a table of sums over the rows and columns before. */
-function emptyPointCounter(values: Float64Array, rows: number, columns: number) {
-  const sums = new Int32Array((rows + 1) * (columns + 1))
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < columns; j++) {
-      const empty = Number.isNaN(values[i * columns + j]) ? 1 : 0
-      sums[(i + 1) * (columns + 1) + j + 1] =
-        empty + sums[i * (columns + 1) + j + 1] + sums[(i + 1) * (columns + 1) + j] - sums[i * (columns + 1) + j]
-    }
-  }
-  return (firstRow: number, lastRow: number, firstColumn: number, lastColumn: number): number =>
-    sums[(lastRow + 1) * (columns + 1) + lastColumn + 1] -
-    sums[firstRow * (columns + 1) + lastColumn + 1] -
-    sums[(lastRow + 1) * (columns + 1) + firstColumn] +
-    sums[firstRow * (columns + 1) + firstColumn]
 }
 
 /** A smoothstep, so the fade has no visible start. */
@@ -478,9 +495,12 @@ export function renderPixels({
     columnWeight[x] = columnOfPixel[x] - columnOfCell[x]
   }
   const rows = latitudes.length
-  const columnFootprint = pixelFootprints(columnOfPixel, columns)
-  const rowFootprint = pixelFootprints(rowOfPixel, rows)
-  const emptyPoints = emptyPointCounter(values, rows, columns)
+  const hasGaps = values.some(Number.isNaN)
+  const noFootprints = { first: new Int32Array(height), last: new Int32Array(height), samples: [] as Float64Array[] }
+  const columnFootprint = hasGaps ? pixelFootprints(columnOfPixel, columns) : noFootprints
+  const rowFootprint = hasGaps ? pixelFootprints(rowOfPixel, rows) : noFootprints
+  const rowCache = new Map<number, Map<number, Float64Array>>()
+  const masks = hasGaps ? cornerMasks(values, rows, columns) : new Uint8Array(0)
   const blend = new Float64Array(2)
   for (let y = 0; y < height; y++) {
     const i0 = Math.min(Math.floor(rowOfPixel[y]), rows - 2)
@@ -488,13 +508,24 @@ export function renderPixels({
     const firstRow = rowFootprint.first[y]
     const lastRow = rowFootprint.last[y]
     const rowSamples = rowFootprint.samples[y]
+    rowCache.clear()
     for (let x = 0; x < width; x++) {
       const firstColumn = columnFootprint.first[x]
       const lastColumn = columnFootprint.last[x]
-      const empty = emptyPoints(firstRow, lastRow, firstColumn, lastColumn)
+      let filledInEveryCell = 15
+      let filledInSomeCell = 0
+      if (hasGaps) {
+        for (let i = firstRow; i < Math.max(lastRow, firstRow + 1); i++) {
+          for (let j = firstColumn; j < Math.max(lastColumn, firstColumn + 1); j++) {
+            const mask = masks[Math.min(i, rows - 2) * (columns - 1) + Math.min(j, columns - 2)]
+            filledInEveryCell &= mask
+            filledInSomeCell |= mask
+          }
+        }
+      }
       let value: number
       let coverage = 1
-      if (empty === 0) {
+      if (filledInEveryCell === 15) {
         const j0 = columnOfCell[x]
         const tj = columnWeight[x]
         const v00 = values[i0 * columns + j0]
@@ -509,17 +540,8 @@ export function renderPixels({
         const offsetSum = (v01 - v00) * w01 + (v10 - v00) * w10 + (v11 - v00) * w11
         value = v00 + offsetSum / ((1 - ti) * (1 - tj) + w01 + w10 + w11)
       } else {
-        if (empty === (lastRow - firstRow + 1) * (lastColumn - firstColumn + 1)) continue
-        coveredPixel(
-          values,
-          rows,
-          columns,
-          rowSamples,
-          columnFootprint.samples[x],
-          rowOfPixel[y],
-          columnOfPixel[x],
-          blend,
-        )
+        if (filledInSomeCell === 0) continue
+        coveredPixel(values, rows, columns, rowSamples, columnFootprint.samples[x], blend, rowCache, masks)
         coverage = blend[0]
         value = blend[1]
       }

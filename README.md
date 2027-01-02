@@ -99,9 +99,9 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
   - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
     it, such a point stays empty, and the image fades out half a cell before it. A value with empty neighbors on all
     sides still shows: it reaches a quarter of a cell at full alpha and fades out by three quarters of a cell along each
-    axis, about 0.7 cells in all. At fewer than 4 pixels per cell, each pixel takes the share of this that falls within
-    it, so a lone value covers the same area at any size, spread more thinly: at 1 pixel per cell, over 4 pixels at
-    about 17% alpha.
+    axis, an area of about 0.7 square cells in all. At fewer than 4 pixels per cell, each pixel takes the share of this
+    that falls within it, so a lone value covers the same area at any size, spread more thinly: at 1 pixel per cell,
+    over 4 pixels at about 17% alpha.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
     image stops at the edges, which shows as a straight line where the values there are high.
   - `emptyBorder`: when `true`, empties the first row and column of the grid and the last two of each, before the

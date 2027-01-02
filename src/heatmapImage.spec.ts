@@ -7,6 +7,7 @@ import {
   BandColor,
   MAX_LATITUDE,
   columnPositions,
+  cornerMasks,
   countThresholdsAtOrBelow,
   countedThresholds,
   coveredPixel,
@@ -368,7 +369,7 @@ describe('coveredPixel', () => {
     const values = new Float64Array([9, NaN, 1, 9, NaN, NaN])
     const pixel = new Float64Array(2)
 
-    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1, 1.75]), 0.5, 1, pixel)
+    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1, 1.75]), pixel)
 
     expect(pixel[1], 'the first corner with a value in the cell of the middle is 1, which the pixel covers less').toBe(
       9,
@@ -376,13 +377,54 @@ describe('coveredPixel', () => {
     expect(pixel[0]).toBeGreaterThan(0)
   })
 
-  it('takes the value at the middle of the pixel where it has weight', () => {
-    const values = new Float64Array([9, NaN, 1, 9, NaN, 1])
+  it('colors a pixel by the value it covers most, also where its middle has some weight', () => {
+    const values = new Float64Array(15).fill(NaN)
+    values[1 * 3 + 1] = 100
+    values[3 * 3 + 1] = 1
+    const rowSamples = Float64Array.from({ length: 8 }, (_, s) => 1.2 + (s + 0.5) * 0.25)
     const pixel = new Float64Array(2)
 
-    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1.75]), 0.5, 1.75, pixel)
+    coveredPixel(values, 5, 3, rowSamples, Float64Array.from([1]), pixel)
 
-    expect(pixel[1]).toBe(1)
+    expect(pixel[1], 'the samples near row 3 have more weight than those near row 1').toBe(1)
+    expect(pixel[0]).toBeGreaterThan(0)
+  })
+
+  it('gives pixels with the same empty corners and offsets the same result from the cache', () => {
+    const values = new Float64Array([1, NaN, NaN, 2, NaN, NaN])
+    const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const cache = new Map<number, Map<number, Float64Array>>()
+    const first = new Float64Array(2)
+    const second = new Float64Array(2)
+
+    coveredPixel(values, 2, 3, samples, samples, first, cache)
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 1),
+      second,
+      cache,
+    )
+
+    expect([...cache.values()][0].size, 'the two pixels have different empty corners').toBe(2)
+    const uncached = new Float64Array(2)
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 1),
+      uncached,
+    )
+    expect(Array.from(second)).toEqual(Array.from(uncached))
+  })
+})
+
+describe('cornerMasks', () => {
+  it('marks the corners of each cell that have a value', () => {
+    expect(Array.from(cornerMasks(new Float64Array([1, NaN, 1, NaN, 1, NaN]), 2, 3))).toEqual([1 | 8, 4 | 2])
   })
 })
 
@@ -411,33 +453,16 @@ describe('lone values through heatmapPixels', () => {
   })
 })
 
-describe('sparse grids', () => {
-  it('skips a pixel whose area touches no value, without sampling it', () => {
-    const axis = Array.from({ length: 513 }, (_, k) => k / 100)
-    const colors = stackBands([0], () => [255, 0, 0, 1])
-    const timeOf = (values: Float64Array) => {
-      const render = () =>
-        renderPixels({ latitudes: axis, longitudes: axis, values, width: 512, height: 512, thresholds: [0], colors })
-      render()
-      const started = performance.now()
-      render()
-      return performance.now() - started
-    }
-    const empty = new Float64Array(513 * 513).fill(NaN)
-    const everyOtherPoint = Float64Array.from({ length: 513 * 513 }, (_, k) => (k % 2 ? 1 : NaN))
-
-    expect(
-      timeOf(empty) / timeOf(everyOtherPoint),
-      'with 16 samples a pixel, an empty grid would take about as long as one where every pixel is sampled',
-    ).toBeLessThan(0.3)
-  })
-})
-
 describe('pixelFootprints', () => {
   it('gives a pixel at 4 per cell one sample, at its middle, within its own cell', () => {
     const { first, last, samples } = pixelFootprints(Float64Array.from([0.125, 0.375, 0.625, 0.875]), 2)
     expect([first[1], last[1]]).toEqual([0, 1])
     expect(Array.from(samples[1])).toEqual([0.375])
+  })
+
+  it('gives a pixel row that Web Mercator stretches a little past 4 per cell 1 sample, as a pixel at 4 per cell', () => {
+    const positions = Float64Array.from({ length: 4 }, (_, k) => (k + 0.5) * 0.27)
+    expect(pixelFootprints(positions, 3).samples[1].length, 'ceil(0.27 × 4) would give 2').toBe(1)
   })
 
   it('gives a pixel at 3 per cell 2 samples, so it takes its share of the coverage', () => {
