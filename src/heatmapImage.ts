@@ -306,7 +306,7 @@ const sampleBlend = new Float64Array(2)
 /**
  * The alpha and value of a pixel that covers empty points, written to pixel as [alpha, value]. The alpha is the mean edge
  * alpha over its samples, each in the cell it falls in. The value is the one of the sample with the most weight, so a
- * pixel shows the value it covers most, not a blend that no grid point has. In one pixel row the row samples are the
+ * pixel shows the value it covers most, not a blend that no grid point has. Of samples with the same weight, the one nearest the pixel middle wins, so a pixel along an edge keeps the value under its middle. In one pixel row the row samples are the
  * same, so pixels with the same column samples in their cells, over cells with the same empty corners, share one result
  * through cache, which the caller clears for each row.
  */
@@ -343,8 +343,11 @@ export function coveredPixel(
   }
   let alphaSum = 0
   let bestWeight = 0
+  let bestDistance = Infinity
   let bestSy = 0
   let bestSx = 0
+  const middleSy = (rowSamples.length - 1) / 2
+  const middleSx = (columnSamples.length - 1) / 2
   for (let sy = 0; sy < rowSamples.length; sy++) {
     const row = rowSamples[sy]
     const rowCell = cellOf(row, rows)
@@ -355,8 +358,11 @@ export function coveredPixel(
       const columnCell = cellOf(column, columns)
       const weight = maskWeight(masks[maskRow + columnCell], ti, column - columnCell)
       alphaSum += edgeAlpha(weight)
-      if (weight > bestWeight) {
+      if (weight < bestWeight - 1e-12 || weight === 0) continue
+      const distance = (sy - middleSy) ** 2 + (sx - middleSx) ** 2
+      if (weight > bestWeight + 1e-12 || distance < bestDistance) {
         bestWeight = weight
+        bestDistance = distance
         bestSy = sy
         bestSx = sx
       }

@@ -390,6 +390,26 @@ describe('coveredPixel', () => {
     expect(pixel[0]).toBeGreaterThan(0)
   })
 
+  it('colors a pixel along an edge by the value under its middle', () => {
+    const values = new Float64Array([NaN, NaN, NaN, 0, 10, 20])
+    const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const pixel = new Float64Array(2)
+
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 0.5),
+      pixel,
+    )
+
+    expect(
+      Math.abs(pixel[1] - 10),
+      'the samples nearest the filled row tie, and the ones nearest the middle at column 1 are 1/8 cell from it, not the first at 3/8',
+    ).toBeLessThanOrEqual(1.25)
+  })
+
   it('gives pixels with the same empty corners and offsets the same result from the cache', () => {
     const values = new Float64Array([1, NaN, NaN, 2, NaN, NaN])
     const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
