@@ -257,6 +257,49 @@ export function edgeAlpha(weight: number): number {
   return Math.min(1, Math.max(0, 2 * weight - 0.5))
 }
 
+/**
+ * The mean edge alpha over a pixel in a cell with an empty corner, from rowSamples × columnSamples samples. ti and tj
+ * place the middle of the pixel in the cell, and rowCells and columnCells give its size in cells. So a coarse image
+ * covers as much as one at MAX_SCALE pixels per cell, and a lone value shows where no pixel middle comes near it.
+ */
+export function coveredEdgeAlpha(
+  corners: [boolean, boolean, boolean, boolean],
+  ti: number,
+  tj: number,
+  rowCells: number,
+  columnCells: number,
+  rowSamples: number,
+  columnSamples: number,
+): number {
+  let sum = 0
+  for (let sy = 0; sy < rowSamples; sy++) {
+    const si = Math.min(1, Math.max(0, ti + ((sy + 0.5) / rowSamples - 0.5) * rowCells))
+    for (let sx = 0; sx < columnSamples; sx++) {
+      const sj = Math.min(1, Math.max(0, tj + ((sx + 0.5) / columnSamples - 0.5) * columnCells))
+      let weight = 0
+      if (corners[0]) weight += (1 - si) * (1 - sj)
+      if (corners[1]) weight += (1 - si) * sj
+      if (corners[2]) weight += si * (1 - sj)
+      if (corners[3]) weight += si * sj
+      sum += edgeAlpha(weight)
+    }
+  }
+  return sum / (rowSamples * columnSamples)
+}
+
+/** The size in cells of each pixel on an axis, and its samples for coveredEdgeAlpha: one for each 1/MAX_SCALE cell. */
+function pixelSizesAndSamples(positions: Float64Array): { cells: Float64Array; samples: Int32Array } {
+  const cells = new Float64Array(positions.length)
+  const samples = new Int32Array(positions.length)
+  for (let k = 0; k < positions.length; k++) {
+    const before = Math.max(0, k - 1)
+    const after = Math.min(positions.length - 1, k + 1)
+    cells[k] = after > before ? Math.abs(positions[after] - positions[before]) / (after - before) : 1
+    samples[k] = Math.max(1, Math.round(cells[k] * MAX_SCALE))
+  }
+  return { cells, samples }
+}
+
 /** A smoothstep, so the fade has no visible start. */
 export function edgeFadeAlpha(cells: number, width: number): number {
   if (!(width > 0)) return 1
@@ -298,6 +341,8 @@ export function renderPixels({
   const columnOfPixel = columnPositions(longitudes, width)
   const rowOfPixel = rowPositions(latitudes, height)
   const columnFade = edgeFadeAlphas(columnOfPixel, 0, columns - 1, edgeFade)
+  const columnPixel = pixelSizesAndSamples(columnOfPixel)
+  const rowPixel = pixelSizesAndSamples(rowOfPixel)
   // Leaflet cuts the image off at MAX_LATITUDE, so the fade runs to there, not to the grid edge.
   const rowFade = edgeFadeAlphas(
     rowOfPixel,
@@ -328,6 +373,7 @@ export function renderPixels({
       let base: number
       let validWeight: number
       let offsetSum: number
+      let coverage = 1
       // NaN in any corner makes the sum NaN, so one check finds the common cell with four values.
       if (!Number.isNaN(v00 + v01 + v10 + v11)) {
         base = v00
@@ -353,12 +399,25 @@ export function renderPixels({
           validWeight += w11
           offsetSum += (v11 - base) * w11
         }
+        coverage =
+          rowPixel.samples[y] * columnPixel.samples[x] === 1
+            ? edgeAlpha(validWeight)
+            : coveredEdgeAlpha(
+                [!Number.isNaN(v00), !Number.isNaN(v01), !Number.isNaN(v10), !Number.isNaN(v11)],
+                ti,
+                tj,
+                rowPixel.cells[y],
+                columnPixel.cells[x],
+                rowPixel.samples[y],
+                columnPixel.samples[x],
+              )
       }
-      const alpha = edgeAlpha(validWeight) * rowFade[y] * columnFade[x]
+      const alpha = coverage * rowFade[y] * columnFade[x]
       if (alpha === 0) continue
       // A blend of the values themselves can round 1 ulp below equal corners, under a threshold that equals them. A blend
       // of their offsets from one corner is exact there.
-      const value = base + offsetSum / validWeight
+      // A pixel whose middle is on an empty point can still cover a value, which then gives its color.
+      const value = validWeight > 0 ? base + offsetSum / validWeight : base
       const colorOffset = countThresholdsAtOrBelow(thresholds, value) * 4
       if (colors[colorOffset + 3] === 0) continue
       if (alpha === 1) {

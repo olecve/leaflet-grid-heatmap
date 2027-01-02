@@ -1,9 +1,12 @@
 ---
 id: TASK-30
 title: Show a lone value with empty neighbors at any pixels per cell
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26T17:29:28Z'
+updated_date: '2027-01-02T13:03:29Z'
+field_updated_at:
+  status: '2027-01-02T13:03:29.678Z'
 labels:
   - review
 milestone: m-0
@@ -14,6 +17,9 @@ ordinal: 2500
 workflow_history:
   - at: '2026-12-26T17:29:29Z'
     status: To Do
+  - at: '2027-01-02T13:03:29Z'
+    from: To Do
+    status: In Progress
 ---
 
 ## Description

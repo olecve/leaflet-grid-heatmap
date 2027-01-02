@@ -9,6 +9,7 @@ import {
   columnPositions,
   countThresholdsAtOrBelow,
   countedThresholds,
+  coveredEdgeAlpha,
   createHeatmapImage,
   edgeAlpha,
   edgeFadeAlpha,
@@ -323,6 +324,50 @@ describe('rowPositions', () => {
   it('spaces the rows evenly in Web Mercator, so the middle of the north row is at 49.1°, not 45°', () => {
     const latitudeOfNorthRow = 30 + (rowPositions([0, 30, 60], 2)[0] - 1) * 30
     expect(latitudeOfNorthRow).toBeCloseTo(49.1, 1)
+  })
+})
+
+describe('lone values', () => {
+  const colors = stackBands([0], () => [255, 0, 0, 1])
+  const loneValueImage = (pixelsPerCell: number) => {
+    const axis = [0, 1, 2, 3, 4]
+    const values = new Float64Array(25).fill(NaN)
+    values[12] = 1
+    const size = 4 * pixelsPerCell
+    const pixels = renderPixels({
+      latitudes: axis,
+      longitudes: axis,
+      values,
+      width: size,
+      height: size,
+      thresholds: [0],
+      colors,
+    })
+    const alphas = Array.from({ length: size * size }, (_, k) => pixels[k * 4 + 3] / 255)
+    return { alphas, pixelArea: 1 / pixelsPerCell ** 2 }
+  }
+  const coveredCells = ({ alphas, pixelArea }: { alphas: number[]; pixelArea: number }) =>
+    alphas.reduce((sum, alpha) => sum + alpha, 0) * pixelArea
+
+  it.each([1, 2, 4])('draws a value with empty neighbors at %i pixels per cell', pixelsPerCell => {
+    const image = loneValueImage(pixelsPerCell)
+    expect(Math.max(...image.alphas), 'a station reading must not vanish from the map').toBeGreaterThan(0)
+  })
+
+  it('covers about as much of the map at 1 and 2 pixels per cell as at 4', () => {
+    const atFour = coveredCells(loneValueImage(4))
+    expect(coveredCells(loneValueImage(2)) / atFour, 'a coarse image only spreads it more thinly').toBeCloseTo(1, 1)
+    expect(coveredCells(loneValueImage(1)) / atFour).toBeCloseTo(1, 1)
+  })
+})
+
+describe('coveredEdgeAlpha', () => {
+  it('gives the edge alpha of one sample', () => {
+    expect(coveredEdgeAlpha([true, true, true, false], 0.5, 0.5, 1, 1, 1, 1)).toBe(edgeAlpha(0.75))
+  })
+
+  it('gives 1 for a cell with four values', () => {
+    expect(coveredEdgeAlpha([true, true, true, true], 0.5, 0.5, 1, 1, 4, 4)).toBe(1)
   })
 })
 
