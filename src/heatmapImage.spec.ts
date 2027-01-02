@@ -26,6 +26,7 @@ import {
   reduceGrid,
   renderPixels,
   rowPositions,
+  sampleValue,
   stackBands,
   valueRange,
 } from './heatmapImage.js'
@@ -365,32 +366,32 @@ describe('lone values', () => {
 })
 
 describe('coveredPixel', () => {
-  it('colors a pixel whose middle is on an empty point by the sample with the most weight', () => {
+  type Cache = NonNullable<Parameters<typeof coveredPixel>[8]>
+
+  it('colors a pixel whose middle is on an empty point by a value it draws', () => {
     const values = new Float64Array([9, NaN, 1, 9, NaN, NaN])
     const pixel = new Float64Array(2)
 
-    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1, 1.75]), pixel)
+    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1, 1.75]), 0.5, 1, pixel)
 
-    expect(pixel[1], 'the first corner with a value in the cell of the middle is 1, which the pixel covers less').toBe(
-      9,
-    )
+    expect(pixel[1], 'the pixel draws the 9 and the 1 beside its empty middle, and 9 is the largest').toBe(9)
     expect(pixel[0]).toBeGreaterThan(0)
   })
 
-  it('colors a pixel by the value it covers most, also where its middle has some weight', () => {
+  it('keeps a narrow peak that a lower value with more weight would hide', () => {
     const values = new Float64Array(15).fill(NaN)
     values[1 * 3 + 1] = 100
     values[3 * 3 + 1] = 1
     const rowSamples = Float64Array.from({ length: 8 }, (_, s) => 1.2 + (s + 0.5) * 0.25)
     const pixel = new Float64Array(2)
 
-    coveredPixel(values, 5, 3, rowSamples, Float64Array.from([1]), pixel)
+    coveredPixel(values, 5, 3, rowSamples, Float64Array.from([1]), 2.2, 1, pixel)
 
-    expect(pixel[1], 'the samples near row 3 have more weight than those near row 1').toBe(1)
+    expect(pixel[1], 'the samples near row 3 have more weight, but the 100 near row 1 is drawn too').toBe(100)
     expect(pixel[0]).toBeGreaterThan(0)
   })
 
-  it('colors a pixel along an edge by the value under its middle', () => {
+  it('colors a pixel whose middle is drawn by the value there, as on main, not by a higher value nearby', () => {
     const values = new Float64Array([NaN, NaN, NaN, 0, 10, 20])
     const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
     const pixel = new Float64Array(2)
@@ -401,34 +402,37 @@ describe('coveredPixel', () => {
       3,
       samples,
       Float64Array.from(samples, s => s + 0.5),
+      0.5,
+      1,
       pixel,
     )
 
     expect(
-      Math.abs(pixel[1] - 10),
-      'the samples nearest the filled row tie, and the ones nearest the middle at column 1 are 1/8 cell from it, not the first at 3/8',
-    ).toBeLessThanOrEqual(1.25)
+      pixel[1],
+      'the middle is half a cell from the filled row at column 1, and a sample east of it reads 13.75',
+    ).toBe(10)
   })
 
   it('gives pixels with the same empty corners and offsets the same result from the cache', () => {
     const values = new Float64Array([1, NaN, NaN, 2, NaN, NaN])
     const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
-    const cache = new Map<number, Map<number, Float64Array>>()
-    const first = new Float64Array(2)
+    const cache: Cache = new Map()
     const second = new Float64Array(2)
 
-    coveredPixel(values, 2, 3, samples, samples, first, cache)
+    coveredPixel(values, 2, 3, samples, samples, 0.5, 0.5, new Float64Array(2), cache)
     coveredPixel(
       values,
       2,
       3,
       samples,
       Float64Array.from(samples, s => s + 1),
+      0.5,
+      1.5,
       second,
       cache,
     )
 
-    expect([...cache.values()][0].size, 'the two pixels have different empty corners').toBe(2)
+    expect([...[...cache.values()][0].values()][0].size, 'the two pixels have different empty corners').toBe(2)
     const uncached = new Float64Array(2)
     coveredPixel(
       values,
@@ -436,9 +440,40 @@ describe('coveredPixel', () => {
       3,
       samples,
       Float64Array.from(samples, s => s + 1),
+      0.5,
+      1.5,
       uncached,
     )
     expect(Array.from(second)).toEqual(Array.from(uncached))
+  })
+
+  it('gives pixels of different widths their own result, as on an uneven longitude axis', () => {
+    const values = new Float64Array([1, NaN, 1, NaN, NaN, NaN, NaN, NaN])
+    const rowSamples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const narrow = Float64Array.from([0.1, 0.2, 0.3, 0.4])
+    const wide = Float64Array.from([2.1, 2.3, 2.5, 2.7])
+    const cache: Cache = new Map()
+    const cached = new Float64Array(2)
+    const uncached = new Float64Array(2)
+
+    coveredPixel(values, 2, 4, rowSamples, narrow, 0.5, 0.25, new Float64Array(2), cache)
+    coveredPixel(values, 2, 4, rowSamples, wide, 0.5, 2.4, cached, cache)
+    coveredPixel(values, 2, 4, rowSamples, wide, 0.5, 2.4, uncached)
+
+    expect(cached[0], 'both pixels start 0.1 into a cell with only its first corner filled').toBe(uncached[0])
+  })
+})
+
+describe('sampleValue', () => {
+  it('gives equal corners exactly their value', () => {
+    const value = 0.1 + 0.2
+    const weights = Float64Array.from([0.3, 0.7 / 3, 0.7 / 3, 0.7 / 3])
+
+    expect(sampleValue(new Float64Array([value, value, value, value]), 0, 2, weights, 0)).toBe(value)
+  })
+
+  it('skips corners without weight, which may be empty', () => {
+    expect(sampleValue(new Float64Array([NaN, 4, NaN, 8]), 0, 2, Float64Array.from([0, 0.25, 0, 0.75]), 0)).toBe(7)
   })
 })
 
