@@ -531,7 +531,7 @@ export function axisCoordinate(axis: number[], position: number): number {
 }
 
 /** The fractional grid column of each edge between pixel columns, from the west edge to the east edge. */
-export function columnEdges(longitudes: number[], width: number): Float64Array {
+function columnEdges(longitudes: number[], width: number): Float64Array {
   const west = longitudes[0]
   const east = longitudes[longitudes.length - 1]
   return Float64Array.from({ length: width + 1 }, (_, x) =>
@@ -540,7 +540,7 @@ export function columnEdges(longitudes: number[], width: number): Float64Array {
 }
 
 /** The fractional grid row of each edge between pixel rows, from the north edge to the south edge, in Mercator y. */
-export function rowEdges(latitudes: number[], height: number): Float64Array {
+function rowEdges(latitudes: number[], height: number): Float64Array {
   const northY = mercatorY(latitudes[latitudes.length - 1])
   const southY = mercatorY(latitudes[0])
   return Float64Array.from({ length: height + 1 }, (_, y) =>
