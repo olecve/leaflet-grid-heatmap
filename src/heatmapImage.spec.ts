@@ -6,9 +6,12 @@ import { axisOfCoordinates } from './gridAxis.js'
 import {
   BandColor,
   MAX_LATITUDE,
+  axisCoordinate,
   columnPositions,
+  cornerMasks,
   countThresholdsAtOrBelow,
   countedThresholds,
+  coveredPixel,
   createHeatmapImage,
   edgeAlpha,
   edgeFadeAlpha,
@@ -19,10 +22,12 @@ import {
   keptIndices,
   linearThresholds,
   parseColor,
+  pixelFootprints,
   pixelsPerCell,
   reduceGrid,
   renderPixels,
   rowPositions,
+  sampleValue,
   stackBands,
   valueRange,
 } from './heatmapImage.js'
@@ -323,6 +328,287 @@ describe('rowPositions', () => {
   it('spaces the rows evenly in Web Mercator, so the middle of the north row is at 49.1°, not 45°', () => {
     const latitudeOfNorthRow = 30 + (rowPositions([0, 30, 60], 2)[0] - 1) * 30
     expect(latitudeOfNorthRow).toBeCloseTo(49.1, 1)
+  })
+})
+
+describe('lone values', () => {
+  const colors = stackBands([0], () => [255, 0, 0, 1])
+  const loneValueImage = (pixelsPerCell: number) => {
+    const axis = [0, 1, 2, 3, 4]
+    const values = new Float64Array(25).fill(NaN)
+    values[12] = 1
+    const size = 4 * pixelsPerCell
+    const pixels = renderPixels({
+      latitudes: axis,
+      longitudes: axis,
+      values,
+      width: size,
+      height: size,
+      thresholds: [0],
+      colors,
+    })
+    const alphas = Array.from({ length: size * size }, (_, k) => pixels[k * 4 + 3] / 255)
+    return { alphas, pixelArea: 1 / pixelsPerCell ** 2 }
+  }
+  const coveredCells = ({ alphas, pixelArea }: { alphas: number[]; pixelArea: number }) =>
+    alphas.reduce((sum, alpha) => sum + alpha, 0) * pixelArea
+
+  it.each([1, 2, 3, 4])('draws a value with empty neighbors at %i pixels per cell', pixelsPerCell => {
+    const image = loneValueImage(pixelsPerCell)
+    expect(Math.max(...image.alphas), 'a station reading must not vanish from the map').toBeGreaterThan(0)
+  })
+
+  it.each([1, 2, 3])('covers about as much of the map at %i pixels per cell as at 4', pixelsPerCell => {
+    expect(
+      coveredCells(loneValueImage(pixelsPerCell)) / coveredCells(loneValueImage(4)),
+      'a coarse image only spreads it more thinly',
+    ).toBeCloseTo(1, 1)
+  })
+})
+
+describe('coveredPixel', () => {
+  type Cache = NonNullable<Parameters<typeof coveredPixel>[8]>
+
+  it('colors a pixel whose middle is on an empty point by a value it draws', () => {
+    const values = new Float64Array([9, NaN, 1, 9, NaN, NaN])
+    const pixel = new Float64Array(2)
+
+    coveredPixel(values, 2, 3, Float64Array.from([0.5]), Float64Array.from([0.25, 1, 1.75]), 0.5, 1, pixel)
+
+    expect(pixel[1], 'the pixel draws the 9 and the 1 beside its empty middle, and 9 is the largest').toBe(9)
+    expect(pixel[0]).toBeGreaterThan(0)
+  })
+
+  it('keeps a narrow peak that a lower value with more weight would hide', () => {
+    const values = new Float64Array(15).fill(NaN)
+    values[1 * 3 + 1] = 100
+    values[3 * 3 + 1] = 1
+    const rowSamples = Float64Array.from({ length: 8 }, (_, s) => 1.2 + (s + 0.5) * 0.25)
+    const pixel = new Float64Array(2)
+
+    coveredPixel(values, 5, 3, rowSamples, Float64Array.from([1]), 2.2, 1, pixel)
+
+    expect(pixel[1], 'the samples near row 3 have more weight, but the 100 near row 1 is drawn too').toBe(100)
+    expect(pixel[0]).toBeGreaterThan(0)
+  })
+
+  it('colors a pixel whose middle is drawn by the value there, as a pixel that needs no samples, not by a higher value nearby', () => {
+    const values = new Float64Array([NaN, NaN, NaN, 0, 10, 20])
+    const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const pixel = new Float64Array(2)
+
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 0.5),
+      0.5,
+      1,
+      pixel,
+    )
+
+    expect(
+      pixel[1],
+      'the middle is half a cell from the filled row at column 1, and a sample east of it reads 13.75',
+    ).toBe(10)
+  })
+
+  it('gives pixels with the same empty corners and offsets the same result from the cache', () => {
+    const values = new Float64Array([1, NaN, NaN, 2, NaN, NaN])
+    const samples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const cache: Cache = new Map()
+    const second = new Float64Array(2)
+
+    coveredPixel(values, 2, 3, samples, samples, 0.5, 0.5, new Float64Array(2), cache)
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 1),
+      0.5,
+      1.5,
+      second,
+      cache,
+    )
+
+    expect([...[...cache.values()][0].values()][0].size, 'the two pixels have different empty corners').toBe(2)
+    const uncached = new Float64Array(2)
+    coveredPixel(
+      values,
+      2,
+      3,
+      samples,
+      Float64Array.from(samples, s => s + 1),
+      0.5,
+      1.5,
+      uncached,
+    )
+    expect(Array.from(second)).toEqual(Array.from(uncached))
+  })
+
+  it('leaves pixels with 16 samples or more out of the cache, so their count cannot reach into the offset of its key', () => {
+    const values = new Float64Array([1, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN])
+    const columnSamples = Float64Array.from({ length: 18 }, (_, s) => (s + 0.5) / 4)
+    const cache: Cache = new Map()
+
+    coveredPixel(values, 2, 5, Float64Array.from([0.5]), columnSamples, 0.5, 2.25, new Float64Array(2), cache)
+
+    expect(cache.size).toBe(0)
+  })
+
+  it('gives pixels of different widths their own result, as on an uneven longitude axis', () => {
+    const values = new Float64Array([1, NaN, 1, NaN, NaN, NaN, NaN, NaN])
+    const rowSamples = Float64Array.from([0.125, 0.375, 0.625, 0.875])
+    const narrow = Float64Array.from([0.1, 0.2, 0.3, 0.4])
+    const wide = Float64Array.from([2.1, 2.3, 2.5, 2.7])
+    const cache: Cache = new Map()
+    const cached = new Float64Array(2)
+    const uncached = new Float64Array(2)
+
+    coveredPixel(values, 2, 4, rowSamples, narrow, 0.5, 0.25, new Float64Array(2), cache)
+    coveredPixel(values, 2, 4, rowSamples, wide, 0.5, 2.4, cached, cache)
+    coveredPixel(values, 2, 4, rowSamples, wide, 0.5, 2.4, uncached)
+
+    expect(cached[0], 'both pixels start 0.1 into a cell with only its first corner filled').toBe(uncached[0])
+  })
+})
+
+describe('sampleValue', () => {
+  it('gives equal corners exactly their value', () => {
+    const value = 0.1 + 0.2
+    const weights = Float64Array.from([0.3, 0.7 / 3, 0.7 / 3, 0.7 / 3])
+
+    expect(sampleValue(new Float64Array([value, value, value, value]), 0, 2, weights, 0)).toBe(value)
+  })
+
+  it('skips corners without weight, which may be empty', () => {
+    expect(sampleValue(new Float64Array([NaN, 4, NaN, 8]), 0, 2, Float64Array.from([0, 0.25, 0, 0.75]), 0)).toBe(7)
+  })
+})
+
+describe('cornerMasks', () => {
+  it('marks the corners of each cell that have a value', () => {
+    expect(Array.from(cornerMasks(new Float64Array([1, NaN, 1, NaN, 1, NaN]), 2, 3))).toEqual([1 | 8, 4 | 2])
+  })
+})
+
+describe('lone values on an uneven axis', () => {
+  it('draws a lone value in a dense cluster over its map area, not its share of the samples', () => {
+    const values = new Float64Array(18).fill(NaN)
+    values[6 + 3] = 5
+    const pixels = renderPixels({
+      latitudes: [0, 1, 2],
+      longitudes: [0, 10, 10.01, 10.02, 10.03, 20],
+      values,
+      width: 20,
+      height: 8,
+      thresholds: [0],
+      colors: stackBands([0], () => [255, 0, 0, 1]),
+    })
+
+    let area = 0
+    for (let k = 3; k < pixels.length; k += 4) area += pixels[k] / 255
+    expect(
+      area,
+      'about 0.7 square cells of 0.01° by 4 pixel rows, or 0.028 pixels, where 1 pixel is 1°',
+    ).toBeGreaterThan(0)
+    expect(area).toBeLessThan(0.04)
+  })
+
+  it('draws a lone value at every column of an axis of feature coordinates', () => {
+    let seed = 3
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const longitudes = [...new Set(Array.from({ length: 400 }, () => Math.round(random() * 4e6) / 1e5))].sort(
+      (a, b) => a - b,
+    )
+    const latitudes = [0, 1, 2]
+    const colors = stackBands([0], () => [255, 0, 0, 1])
+    const missing: number[] = []
+    for (let j = 1; j < longitudes.length - 1; j++) {
+      const values = new Float64Array(3 * longitudes.length).fill(NaN)
+      values[longitudes.length + j] = 5
+      const pixels = renderPixels({
+        latitudes,
+        longitudes,
+        values,
+        width: longitudes.length - 1,
+        height: 8,
+        thresholds: [0],
+        colors,
+      })
+      if (!pixels.some((byte, k) => k % 4 === 3 && byte > 0)) missing.push(j)
+    }
+    expect(missing, 'pixels that share an edge leave no column between their areas').toEqual([])
+  })
+})
+
+describe('lone values through heatmapPixels', () => {
+  const global = (points: number) => Array.from({ length: points }, (_, k) => -85 + (170 * k) / (points - 1))
+
+  it.each([
+    ['more than 256 cells, at 1 pixel per cell', 681],
+    ['more than 1024 cells, after the grid is reduced', 2049],
+  ])('draws a lone value at the equator of a global grid of %s', (_, size) => {
+    const latitudes = global(size)
+    const longitudes = [0, 1, 2, 3, 4]
+    const equator = latitudes.reduce(
+      (best, latitude, k) => (Math.abs(latitude) < Math.abs(latitudes[best]) ? k : best),
+      0,
+    )
+    const image = heatmapPixels({
+      geoJson: points([longitudes[2], latitudes[equator], 1]),
+      getProperty: properties => properties.value,
+      thresholds: [0],
+      bandColor: () => [255, 0, 0, 1],
+      grid: { latitudes, longitudes },
+    })!
+    const alphas = Array.from({ length: image.width * image.height }, (_, k) => image.pixels[k * 4 + 3])
+    expect(Math.max(...alphas), 'a pixel row near the equator spans about 2 grid rows').toBeGreaterThan(0)
+  })
+})
+
+describe('pixelFootprints', () => {
+  const even = (position: number) => position
+  const edgesEvery = (step: number, count: number) => Float64Array.from({ length: count + 1 }, (_, k) => k * step)
+
+  it('gives a pixel at 4 per cell one sample, at its middle, within its own cell', () => {
+    const { first, last, samples } = pixelFootprints(edgesEvery(0.25, 4), 2, even)
+    expect([first[1], last[1]]).toEqual([0, 1])
+    expect(Array.from(samples[1])).toEqual([0.375])
+  })
+
+  it('gives a pixel row that Web Mercator stretches a little past 4 per cell 1 sample, as a pixel at 4 per cell', () => {
+    expect(pixelFootprints(edgesEvery(0.27, 4), 3, even).samples[1].length, 'ceil(0.27 × 4) would give 2').toBe(1)
+  })
+
+  it('gives a pixel at 3 per cell 2 samples, so it takes its share of the coverage', () => {
+    expect(pixelFootprints(edgesEvery(1 / 3, 6), 3, even).samples[1].length, 'round(4 / 3) would give 1').toBe(2)
+  })
+
+  it('gives a pixel that spans 2 cells the grid points and samples of both', () => {
+    const { first, last, samples } = pixelFootprints(edgesEvery(2, 3), 7, even)
+    expect([first[1], last[1]], 'the pixel spans rows 2 to 4').toEqual([2, 4])
+    expect(Array.from(samples[1]), 'one for each quarter of a cell').toEqual([
+      2.125, 2.375, 2.625, 2.875, 3.125, 3.375, 3.625, 3.875,
+    ])
+  })
+
+  it('weighs each sample by the map width it stands for, on an uneven axis', () => {
+    const longitudes = [0, 10, 10.01, 20]
+    const { weights } = pixelFootprints(Float64Array.from([0, 3]), 4, position => axisCoordinate(longitudes, position))
+    const shares = weights[0]!
+    expect(shares.length).toBe(12)
+    expect(
+      shares[4] / shares[0],
+      'a sample in the cell 0.01° wide stands for 1/1000 of one in the cell 10° wide',
+    ).toBeCloseTo(0.001, 9)
+    expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 12)
+  })
+
+  it('leaves the weights out where the samples stand for equal widths', () => {
+    expect(pixelFootprints(edgesEvery(2, 3), 7, even).weights[1]).toBeUndefined()
   })
 })
 

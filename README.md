@@ -97,7 +97,13 @@ few bands at a high alpha give distinct steps. This is the look of stacked conto
     on one grid point, the nearer one wins, and on a tie the later one. A feature with an empty value does not replace
     the value of another feature.
   - `emptyValue`: the value of an empty grid point: one with no feature, or with a value that counts as empty. Without
-    it, such a point stays empty, and the image fades out half a cell before it.
+    it, such a point stays empty, and the image fades out half a cell before it. A value with empty neighbors on all
+    sides still shows: it reaches a quarter of a cell at full alpha and fades out by three quarters of a cell along each
+    axis, an area of about 0.7 square cells in all. At fewer than 4 pixels per cell, each pixel takes the share of this
+    that falls within it, so a lone value covers the same area at any size, spread more thinly: at 1 pixel per cell,
+    over 4 pixels at about 17% alpha. Such a pixel takes the value at its middle, as any other pixel does, or where its
+    middle is not drawn, the largest value it draws, so a narrow peak stays visible. The area counts in map units, so on
+    an uneven axis a value in a cluster of narrow cells covers its own narrow share of a pixel.
   - `edgeFade`: the width, in grid cells, over which the image fades out towards the edges of the grid. Without it, the
     image stops at the edges, which shows as a straight line where the values there are high.
   - `emptyBorder`: when `true`, empties the first row and column of the grid and the last two of each, before the
